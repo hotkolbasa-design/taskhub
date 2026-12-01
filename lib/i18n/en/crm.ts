@@ -579,6 +579,35 @@ export const crm: Record<string, string> = {
   'ставка за проведённую': 'rate per held consultation',
   'Предоплаты': 'Prepayments',
   'ставка за предоплату': 'rate per prepayment',
+  // Состав хантеров: кто в списке и кого предлагается добавить
+  'Состав хантеров': 'Hunter roster',
+  'Список задаёт, с кого спрашивают нормы и кому считают зарплату. Доля ставки нужна тем, кто занят не только звонками: по ней делится месячный план записей. Хранится список в таблице маркетинга, в коде имён нет.':
+    'The roster decides whose targets are tracked and whose pay is calculated. A fractional headcount is for people who do more than calling: the monthly booking plan is split by it. The list lives in the marketing sheet, never in the code.',
+  'Доля ставки': 'Headcount share',
+  'доля ставки': 'headcount share',
+  'Убрать': 'Remove',
+  'Точно убрать': 'Yes, remove',
+  'Отмена': 'Cancel',
+  'Добавить': 'Add',
+  'Список пуст.': 'The list is empty.',
+  'Не в списке': 'Not on the roster',
+  'Нашлись по звонкам телефонии, блоку нормативов листа месяца и записям на консультацию. Добавить — и человек считается наравне с остальными: доля ставки ставится полной, ставки оплаты задаются ниже.':
+    'Found through telephony calls, the targets block of the month sheet and booked consultations. Add someone and they count like everyone else: the headcount share starts at full, pay rates are set below.',
+  'Звонят, но в списке их нет: {names}. Пока их не добавить в состав, норм и зарплаты по ним не будет — блок «Состав хантеров» внизу страницы.':
+    'Calling but not on the roster: {names}. Until they are added there are no targets and no pay for them — see “Hunter roster” at the bottom of the page.',
+  '{dials} за {days}': '{dials} over {days}',
+  'записей {booked}': '{booked} booked',
+  'в нормативах, с {date}': 'in the targets block, since {date}',
+  'есть в нормативах листа': 'in the sheet targets block',
+  'Пересобрать снимок': 'Rebuild the snapshot',
+  'Нужно после изменения состава: снимок пересчитается по сырым звонкам, пока они не уехали в архив.':
+    'Needed after the roster changes: the snapshot is recalculated from the raw calls while they are still there.',
+  'Состав, ставки и выводы правятся и здесь: после изменения состава снимок пересобирается кнопкой наверху.':
+    'The roster, the rates and the notes can still be edited here: after a roster change rebuild the snapshot with the button above.',
+  'Снимок пересобран.': 'The snapshot has been rebuilt.',
+  'Пересобрать не из чего: звонки этого месяца уже в архиве. Прежний снимок остался как был.':
+    'Nothing to rebuild from: this month\u2019s calls are already archived. The previous snapshot is untouched.',
+  'Снимок не сохранён.': 'The snapshot was not saved.',
 }
 
 export const crmPlurals: Record<string, [string, string]> = {
@@ -588,4 +617,5 @@ export const crmPlurals: Record<string, [string, string]> = {
   'crm|сделке': ['deal', 'deals'],
   'crm|набор': ['dial', 'dials'],
   'crm|день с нормой': ['day on target', 'days on target'],
+  'crm|день': ['day', 'days'],
 }

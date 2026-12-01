@@ -7,7 +7,7 @@ import { saveSpendValue, saveRateValue } from '@/lib/crm/spend'
 import { getExcludedSources, saveExcludedSources, saveMergedGroups, saveMonthPlan } from '@/lib/crm/settings'
 import { normalizePlan } from '@/lib/crm/plan'
 import { getHunterReport, freezeHunterMonth } from '@/lib/crm/hunters'
-import { saveHunterSettings, saveHunterNote } from '@/lib/crm/settings'
+import { saveHunterSettings, saveHunterNote, saveHunters } from '@/lib/crm/settings'
 import { readSheetRows } from '@/lib/crm/read-sheet'
 import { getMonthDays, isTestTitle } from '@/lib/crm/utils'
 import { getStudentStats, syncStudentMoves } from '@/lib/crm/students'
@@ -175,6 +175,24 @@ export async function POST(req: NextRequest) {
       if (body.monthKey) revalidateTag(`crm-hunters:${body.monthKey}`, 'max')
       else revalidateTag('crm', 'max')
       return NextResponse.json({ ok: true })
+    }
+    // Состав хантеров. Новый человек появляется в разделе сам — по звонкам и нормативам
+    // листа месяца, — но считать его начинают только после добавления в список: доля ставки
+    // и ставки оплаты задаются на человека, и план делится по этим долям
+    if (action === 'saveHunters') {
+      const raw = Array.isArray(body.hunters) ? body.hunters : null
+      if (!raw) return NextResponse.json({ error: 'hunters required' }, { status: 400 })
+      const seen = new Set<string>()
+      const list = raw
+        .map((h: { name?: unknown; share?: unknown }) => ({
+          name: String(h?.name ?? '').trim(),
+          share: Number(h?.share) > 0 ? Math.min(Number(h.share), 1) : 1,
+        }))
+        .filter((h: { name: string }) => h.name && !seen.has(h.name) && seen.add(h.name))
+      await saveHunters(list)
+      // список влияет и на другие вкладки (план, ёмкость) — сбрасываем весь кэш CRM
+      dropCache()
+      return NextResponse.json({ ok: true, hunters: list })
     }
     if (action === 'saveHunterNote') {
       await saveHunterNote(body.monthKey, String(body.note ?? ''))

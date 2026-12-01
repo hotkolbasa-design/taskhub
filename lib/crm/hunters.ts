@@ -5,7 +5,7 @@ import { computePay, DEFAULT_PAY } from './hunter-pay'
 import { readSnapshot, writeSnapshot } from './snapshots'
 import { serialToDateKey } from './utils'
 import type {
-  ExpertCard, HunterCard, HunterDayStat, HunterNorm, HunterReport, HunterWeek,
+  ExpertCard, HunterCandidate, HunterCard, HunterDayStat, HunterNorm, HunterReport, HunterWeek,
 } from './types'
 
 // Звонки телефонии и собеседования живут в отдельных таблицах Globalos, не в той,
@@ -257,12 +257,21 @@ export async function computeHunters(monthKey: string): Promise<HunterReport> {
     return d
   }
 
+  // Кто вообще звонил в этом месяце — считаем по всем именам, не только по списку:
+  // новый хантер иначе нигде не всплывёт, и его пришлось бы искать в таблице руками
+  const callers = new Map<string, { dials: number; days: Set<string> }>()
+
   for (const r of calls) {
     const serial = Number(r?.[2])
     if (!Number.isFinite(serial) || serial < 1000) continue
     const date = serialToDateKey(Math.floor(serial))
     if (!date.startsWith(monthKey)) continue
     const who = String(r[5] ?? '').trim()
+    if (who && !names.has(who) && String(r[0] ?? '').trim() === 'Исходящий') {
+      const c = callers.get(who) ?? { dials: 0, days: new Set<string>() }
+      c.dials++; c.days.add(date)
+      callers.set(who, c)
+    }
     if (!names.has(who)) continue
 
     const outgoing = String(r[0] ?? '').trim() === 'Исходящий'
@@ -391,6 +400,26 @@ export async function computeHunters(monthKey: string): Promise<HunterReport> {
     })),
   }))
 
+  // Кандидаты: вписан в нормативы листа месяца, или у него есть записи на консультацию,
+  // или он заметно звонил. Порог нужен, чтобы в предложение не лезли те, у кого телефония
+  // стоит ради пары входящих — завучи, бухгалтерия, руководители
+  const CANDIDATE_DIALS = 50
+  const candidates: HunterCandidate[] = [...new Set([...Object.keys(norms.byName), ...callers.keys()])]
+    .filter(name => !names.has(name))
+    .map(name => {
+      const c = callers.get(name)
+      return {
+        name,
+        dials: c?.dials ?? 0,
+        days: c?.days.size ?? 0,
+        booked: itogi.value('По хантерам', shortName(name), 'назначено', null),
+        inNorms: name in norms.byName,
+        firstDay: norms.byName[name]?.firstDay ?? null,
+      }
+    })
+    .filter(c => c.inNorms || c.booked > 0 || c.dials >= CANDIDATE_DIALS)
+    .sort((a, b) => b.dials - a.dials)
+
   return {
     monthKey,
     monthLabel: monthLabel(monthKey),
@@ -402,6 +431,8 @@ export async function computeHunters(monthKey: string): Promise<HunterReport> {
     hunters,
     experts,
     settings,
+    roster: hunterList,
+    candidates,
     note: notes[monthKey] ?? '',
   }
 }
@@ -429,7 +460,8 @@ export async function freezeHunterMonth(monthKey: string, force = false): Promis
  * (звонки, записи, проведённые, предоплаты) при этом остаётся тем, что в снимке.
  */
 async function withLiveSettings(report: HunterReport): Promise<HunterReport> {
-  const [settings, notes] = await Promise.all([getHunterSettings(), getHunterNotes()])
+  const [settings, notes, roster] = await Promise.all([getHunterSettings(), getHunterNotes(), getHunters()])
+  const inRoster = new Set(roster.map(h => h.name))
   const hunters = report.hunters.map(h => {
     const live = settings[h.name]
     if (!live) return h
@@ -444,7 +476,13 @@ async function withLiveSettings(report: HunterReport): Promise<HunterReport> {
     }
     return { ...card, pay: computePay(card, live.pay) }
   })
-  return { ...report, hunters, settings, note: notes[report.monthKey] ?? report.note }
+  // Состав — тоже настройка: добавили человека в список, и предложение «его нет в разделе»
+  // должно пропасть, даже пока снимок не пересобран
+  return {
+    ...report, hunters, settings, roster,
+    candidates: (report.candidates ?? []).filter(c => !inRoster.has(c.name)),
+    note: notes[report.monthKey] ?? report.note,
+  }
 }
 
 async function buildReport(monthKey: string): Promise<HunterReport> {

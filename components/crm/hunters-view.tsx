@@ -1,10 +1,11 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { HunterDayStat, HunterPay, HunterReport, HunterRoles, HunterSettings } from '@/lib/crm/types'
+import type { Hunter, HunterDayStat, HunterPay, HunterReport, HunterRoles, HunterSettings } from '@/lib/crm/types'
 import { DEFAULT_PAY, DEFAULT_ROLES } from '@/lib/crm/hunter-pay'
 import { HunterPayBlock } from './hunters-pay'
 import { HunterExpertBlock } from './hunters-expert'
+import { HunterRosterBlock, HunterRosterNotice } from './hunters-roster'
 import { Bar, Metric, Section, TONE_COLOR, TONE_MARK, mono, n, n1, pctText, toneOf } from './hunters-ui'
 import { INTL_LOCALE, t } from '@/lib/i18n'
 
@@ -34,6 +35,7 @@ export function HuntersView({ monthKey }: { monthKey: string }) {
   const [saving, setSaving] = useState(false)
   const [freezing, setFreezing] = useState(false)
   const [settings, setSettings] = useState<Record<string, HunterSettings>>({})
+  const [freezeMsg, setFreezeMsg] = useState('')
   const noteRef = useRef<HTMLTextAreaElement | null>(null)
 
   const load = useCallback(async (fresh: boolean) => {
@@ -72,6 +74,17 @@ export function HuntersView({ monthKey }: { monthKey: string }) {
     saveSettings({ ...settings, [name]: { ...cur, roles: { ...cur.roles, ...patch } } })
   }, [settings, saveSettings])
 
+  // Состав меняется редко, но меняет всё: пересчитываем месяц сразу, иначе новый человек
+  // появится в списке, а в карточках и зарплате его не будет до следующего обновления
+  const saveRoster = useCallback(async (list: Hunter[]) => {
+    setSaving(true)
+    try {
+      await fetch('/api/crm', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'saveHunters', hunters: list }) })
+      await load(true)
+    } finally { setSaving(false) }
+  }, [load])
+
   const saveNote = useCallback(async (text: string) => {
     setSaving(true)
     try {
@@ -81,11 +94,17 @@ export function HuntersView({ monthKey }: { monthKey: string }) {
   }, [monthKey])
 
   const freeze = useCallback(async () => {
-    setFreezing(true)
+    setFreezing(true); setFreezeMsg('')
     try {
-      await fetch('/api/crm', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      const res = await fetch('/api/crm', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'freezeHunters', monthKey, force: true }) })
-      await load(true)
+      const out = (await res.json()) as { status?: string }
+      // Сырые звонки прошлых месяцев уезжают в архивную таблицу: пересобрать снимок
+      // можно только пока они на месте, и прежний снимок при этом остаётся целым
+      setFreezeMsg(out.status === 'frozen' ? t('Снимок пересобран.')
+        : out.status === 'no-data' ? t('Пересобрать не из чего: звонки этого месяца уже в архиве. Прежний снимок остался как был.')
+        : t('Снимок не сохранён.'))
+      if (out.status === 'frozen') await load(true)
     } finally { setFreezing(false) }
   }, [monthKey, load])
 
@@ -102,8 +121,14 @@ export function HuntersView({ monthKey }: { monthKey: string }) {
 
   if (!report || !report.hunters.length) {
     return (
-      <div className="rounded-2xl p-6 text-sm" style={{ background: 'var(--surface)', border: '1px solid var(--border)', color: 'var(--text2)' }}>
-        {t('За этот месяц звонков нет. Список хантеров задаётся в таблице маркетинга, звонки приходят из таблицы телефонии.')}
+      <div>
+        <div className="rounded-2xl p-6 text-sm" style={{ background: 'var(--surface)', border: '1px solid var(--border)', color: 'var(--text2)' }}>
+          {t('За этот месяц звонков нет. Список хантеров задаётся в таблице маркетинга, звонки приходят из таблицы телефонии.')}
+        </div>
+        {report && (
+          <HunterRosterBlock roster={report.roster ?? []} candidates={report.candidates ?? []}
+            saving={saving || refreshing} onSave={saveRoster} />
+        )}
       </div>
     )
   }
@@ -118,10 +143,11 @@ export function HuntersView({ monthKey }: { monthKey: string }) {
           {saving && ` · ${t('сохраняем…')}`}
         </div>
         <div className="flex items-center gap-2">
-          {monthOver && !report.frozen && (
+          {monthOver && (
             <button onClick={freeze} disabled={freezing} className="text-xs px-3 py-1.5 rounded-lg"
+              title={report.frozen ? t('Нужно после изменения состава: снимок пересчитается по сырым звонкам, пока они не уехали в архив.') : undefined}
               style={{ background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text)', cursor: freezing ? 'default' : 'pointer' }}>
-              {freezing ? t('Фиксируем…') : t('Зафиксировать месяц')}
+              {freezing ? t('Фиксируем…') : report.frozen ? t('Пересобрать снимок') : t('Зафиксировать месяц')}
             </button>
           )}
           <button onClick={() => load(true)} disabled={refreshing} className="text-xs px-3 py-1.5 rounded-lg flex items-center gap-1.5"
@@ -135,8 +161,18 @@ export function HuntersView({ monthKey }: { monthKey: string }) {
       {report.frozen && (
         <div className="rounded-xl px-3 py-2 text-xs mb-2" style={{ background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text2)' }}>
           {t('Месяц закрыт: цифры взяты из снимка. Сырые звонки прошлых месяцев уезжают в архивную таблицу, поэтому пересчитать их заново нельзя.')}
+          {' '}
+          {t('Состав, ставки и выводы правятся и здесь: после изменения состава снимок пересобирается кнопкой наверху.')}
         </div>
       )}
+
+      {freezeMsg && (
+        <div className="rounded-xl px-3 py-2 text-xs mb-2" style={{ background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text)' }}>
+          {freezeMsg}
+        </div>
+      )}
+
+      <HunterRosterNotice candidates={report.candidates ?? []} />
 
       {/* Главное — выводы руками: цифры их не заменяют */}
       <Section title={t('Главное')} hint={t('Выводы за месяц — пишутся руками и сохраняются вместе с месяцем.')}>
@@ -317,6 +353,9 @@ export function HuntersView({ monthKey }: { monthKey: string }) {
 
       <HunterPayBlock hunters={report.hunters} settings={settings} saving={saving}
         onPay={patchPay} onRoles={patchRoles} />
+
+      <HunterRosterBlock roster={report.roster ?? []} candidates={report.candidates ?? []}
+        saving={saving || refreshing} onSave={saveRoster} />
 
       {/* Как считалось: без этого блока цифры спорные */}
       <Section title={t('Как считалось')}>

@@ -200,6 +200,20 @@ export type ExpertCard = {
   weeks: { label: string; from: string; to: string; done: boolean; booked: number; held: number; prepay: number; paid: number }[]
 }
 
+/**
+ * Человек, который работает в месяце, но в списке хантеров его нет: завели аккаунт
+ * в Битриксе — звонки и нормативы появились сами, а в раздел он попадёт только
+ * после того, как его добавят в список.
+ */
+export type HunterCandidate = {
+  name: string          // ФИО ровно как в таблице звонков: по нему сходятся все источники
+  dials: number         // наборов за месяц
+  days: number          // дней со звонками
+  booked: number        // записей на консультацию за месяц
+  inNorms: boolean      // вписан в блок нормативов листа месяца
+  firstDay: string | null
+}
+
 export type HunterReport = {
   monthKey: string
   monthLabel: string
@@ -212,6 +226,8 @@ export type HunterReport = {
   hunters: HunterCard[]
   experts: ExpertCard[]
   settings: Record<string, HunterSettings>
+  roster: Hunter[]                       // список из таблицы: имя и доля ставки
+  candidates: HunterCandidate[]          // есть в звонках или нормативах, но не в списке
   note: string                           // блок «Главное» — пишется руками в разделе
   frozen?: boolean                       // месяц закрыт снимком: сырые звонки уже в архиве
 }
