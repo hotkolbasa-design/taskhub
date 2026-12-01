@@ -3,8 +3,9 @@
 // Merged groups stored in K2:L2
 // K2 = "mergedGroups", L2 = JSON array string
 import { sheetValues, updateRange } from './sheets'
+import { DEFAULT_PAY, DEFAULT_ROLES } from './hunter-pay'
 import { normalizePlan } from './plan'
-import type { MergedGroup, MonthPlan, Hunter, HunterPlan } from './types'
+import type { MergedGroup, MonthPlan, Hunter, HunterSettings, HunterPay, HunterRoles } from './types'
 
 const SHEET = 'МаркетингРасходы'
 
@@ -75,39 +76,48 @@ export async function saveHunters(hunters: Hunter[]): Promise<void> {
   await updateRange(SHEET, 'K5:L5', [['hunters', JSON.stringify(hunters)]], 'RAW')
 }
 
-// Планы хантеров: дневные нормы и нормативы качества, общие для всех,
-// кто смотрит раздел. В браузере их держать нельзя — у РОПа и у Марлена
-// должна быть одна планка
-const DEFAULT_HUNTER_PLAN: HunterPlan = {
-  leads: 16, calls: 250, talks: 35, minutes: 50, booked: 3,
-  dozvon: 25, conv1: 25, conv2: 75, reactWork: 30, score: 4.5,
-}
+// Оплата и роли хантеров (K7:L7). Дневные нормы наборов и разговоров здесь не держим:
+// они живут в блоке «НОРМАТИВЫ НА МЕСЯЦ» листа месяца таблицы звонков — там их правит РОП,
+// и по ним же лист красит дни. Два места с одной нормой разъехались бы на первой правке
 
-export async function getHunterPlans(): Promise<Record<string, HunterPlan>> {
-  let stored: Record<string, Partial<HunterPlan>> = {}
+export async function getHunterSettings(): Promise<Record<string, HunterSettings>> {
+  let stored: Record<string, { pay?: Partial<HunterPay>; roles?: Partial<HunterRoles> }> = {}
   try {
-    const values = await sheetValues(SHEET, 'K6:L6')
-    if (values[0]?.[0] === 'hunterPlans' && values[0]?.[1]) stored = JSON.parse(String(values[0][1]))
+    const values = await sheetValues(SHEET, 'K7:L7')
+    if (values[0]?.[0] === 'hunterSettings' && values[0]?.[1]) stored = JSON.parse(String(values[0][1]))
   } catch {}
 
   const hunters = await getHunters()
-  const out: Record<string, HunterPlan> = {}
+  const out: Record<string, HunterSettings> = {}
   for (const h of hunters) {
     const saved = stored[h.name] ?? {}
-    out[h.name] = { ...DEFAULT_HUNTER_PLAN, ...saved } as HunterPlan
-    // Дневные нормы по умолчанию — от доли ставки: у хантера на 0,375 ставки требовать
-    // полную норму звонков значит красить его красным круглый месяц
-    if (!stored[h.name]) {
-      for (const k of ['leads', 'calls', 'talks', 'minutes', 'booked'] as const) {
-        out[h.name][k] = Math.round(DEFAULT_HUNTER_PLAN[k] * h.share)
-      }
+    out[h.name] = {
+      pay: { ...DEFAULT_PAY, ...(saved.pay ?? {}) },
+      // план записей по умолчанию — от доли ставки: у хантера на полставки
+      // полный недельный план был бы красным круглый месяц
+      roles: { ...DEFAULT_ROLES, bookWeek: Math.round(DEFAULT_ROLES.bookWeek * h.share), ...(saved.roles ?? {}) },
     }
   }
   return out
 }
 
-export async function saveHunterPlans(plans: Record<string, HunterPlan>): Promise<void> {
-  await updateRange(SHEET, 'K6:L6', [['hunterPlans', JSON.stringify(plans)]], 'RAW')
+export async function saveHunterSettings(settings: Record<string, HunterSettings>): Promise<void> {
+  await updateRange(SHEET, 'K7:L7', [['hunterSettings', JSON.stringify(settings)]], 'RAW')
+}
+
+// Блок «Главное» на странице хантеров: по строке на вывод, на каждый месяц свой текст (K8:L8)
+export async function getHunterNotes(): Promise<Record<string, string>> {
+  try {
+    const values = await sheetValues(SHEET, 'K8:L8')
+    if (values[0]?.[0] === 'hunterNotes' && values[0]?.[1]) return JSON.parse(String(values[0][1]))
+  } catch {}
+  return {}
+}
+
+export async function saveHunterNote(monthKey: string, text: string): Promise<void> {
+  const notes = await getHunterNotes()
+  if (text.trim()) notes[monthKey] = text; else delete notes[monthKey]
+  await updateRange(SHEET, 'K8:L8', [['hunterNotes', JSON.stringify(notes)]], 'RAW')
 }
 
 export async function saveMonthPlan(monthKey: string, plan: MonthPlan): Promise<void> {

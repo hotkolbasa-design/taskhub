@@ -1,0 +1,98 @@
+'use client'
+
+import type { ReactNode } from 'react'
+import { INTL_LOCALE, LOCALE } from '@/lib/i18n'
+
+const NF = new Intl.NumberFormat(INTL_LOCALE)
+const NF1 = new Intl.NumberFormat(INTL_LOCALE, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+
+export const n = (v: number) => NF.format(Math.round(v))
+export const n1 = (v: number) => NF1.format(Math.round(v * 10) / 10)
+export const pctText = (v: number) => `${NF.format(Math.round(v * 100))}%`
+export const DEC = LOCALE === 'en' ? '.' : ','
+export const mono = { fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' } as const
+
+export type Tone = 'ok' | 'warn' | 'bad'
+
+/** Та же шкала, что на странице аналитики: норма взята, почти взята, провалена. */
+export function toneOf(pct: number): Tone {
+  if (pct >= 1) return 'ok'
+  if (pct >= 0.8) return 'warn'
+  return 'bad'
+}
+
+export const TONE_COLOR: Record<Tone, string> = { ok: 'var(--green)', warn: 'var(--yellow)', bad: 'var(--red)' }
+export const TONE_MARK: Record<Tone, string> = { ok: '✓', warn: '!', bad: '✕' }
+
+/**
+ * Полоса выполнения. Шкала до 125 %, риска на месте ста процентов:
+ * иначе перевыполнение не отличить от ровно взятой нормы.
+ */
+export function Bar({ pct, tone }: { pct: number; tone?: Tone }) {
+  const tn = tone ?? toneOf(pct)
+  const width = Math.max(0, Math.min(pct / 1.25, 1)) * 100
+  return (
+    <div style={{ position: 'relative', height: 6, borderRadius: 999, background: 'var(--surface2)', overflow: 'hidden' }}>
+      <div style={{ position: 'absolute', inset: 0, width: `${width}%`, background: TONE_COLOR[tn], borderRadius: 999 }} />
+      <div style={{ position: 'absolute', top: 0, bottom: 0, left: '80%', width: 1, background: 'var(--border)' }} />
+    </div>
+  )
+}
+
+/** Строка «факт из плана» с полосой: основной способ показать норму. */
+export function Metric({ label, fact, plan, unit, hint }: {
+  label: string; fact: number; plan: number; unit?: string; hint?: string
+}) {
+  const pct = plan > 0 ? fact / plan : 0
+  const tn = toneOf(pct)
+  return (
+    <div className="mt-2.5">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-xs" style={{ color: 'var(--text2)' }}>{label}</span>
+        <span className="text-xs" style={{ ...mono, color: TONE_COLOR[tn] }}>
+          {TONE_MARK[tn]} {plan > 0 ? pctText(pct) : '—'}
+        </span>
+      </div>
+      <div className="flex items-baseline gap-1.5 mb-1">
+        <b style={{ ...mono, fontSize: 19, color: 'var(--text)' }}>{n1(fact)}</b>
+        <span className="text-xs" style={{ ...mono, color: 'var(--text2)' }}>
+          {plan > 0 ? `/ ${n1(plan)}` : ''} {unit ?? ''}
+        </span>
+      </div>
+      <Bar pct={pct} tone={tn} />
+      {hint && <div className="text-[11px] mt-1" style={{ color: 'var(--text2)' }}>{hint}</div>}
+    </div>
+  )
+}
+
+/** Плитка с одним числом: для блока хантера-эксперта. */
+export function Tile({ label, value, plan, unit, tone }: {
+  label: string; value: string; plan?: string; unit?: string; tone?: Tone
+}) {
+  return (
+    <div className="rounded-xl px-3 py-2.5" style={{ background: 'var(--surface2)', border: '1px solid var(--border)' }}>
+      <div className="text-[11px]" style={{ color: 'var(--text2)' }}>{label}</div>
+      <div className="flex items-baseline gap-1.5">
+        <b style={{ ...mono, fontSize: 18, color: tone ? TONE_COLOR[tone] : 'var(--text)' }}>{value}</b>
+        {plan && <span className="text-[11px]" style={{ ...mono, color: 'var(--text2)' }}>/ {plan}</span>}
+      </div>
+      {unit && <div className="text-[11px]" style={{ color: 'var(--text2)' }}>{unit}</div>}
+    </div>
+  )
+}
+
+export function Section({ title, hint, right, children }: {
+  title: string; hint?: string; right?: ReactNode; children: ReactNode
+}) {
+  return (
+    <section className="mt-9">
+      <div className="flex items-baseline justify-between gap-3 flex-wrap">
+        <h3 className="text-lg font-semibold" style={{ color: 'var(--text)' }}>{title}</h3>
+        {right}
+      </div>
+      {hint && <p className="text-sm mt-1 mb-3" style={{ color: 'var(--text2)', maxWidth: 820 }}>{hint}</p>}
+      {!hint && <div className="mb-3" />}
+      {children}
+    </section>
+  )
+}

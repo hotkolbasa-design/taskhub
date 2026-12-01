@@ -6,8 +6,8 @@ import { readSnapshot, writeSnapshot, deleteSnapshot } from '@/lib/crm/snapshots
 import { saveSpendValue, saveRateValue } from '@/lib/crm/spend'
 import { getExcludedSources, saveExcludedSources, saveMergedGroups, saveMonthPlan } from '@/lib/crm/settings'
 import { normalizePlan } from '@/lib/crm/plan'
-import { getHunterReport } from '@/lib/crm/hunters'
-import { getHunterPlans, saveHunterPlans } from '@/lib/crm/settings'
+import { getHunterReport, freezeHunterMonth } from '@/lib/crm/hunters'
+import { saveHunterSettings, saveHunterNote } from '@/lib/crm/settings'
 import { readSheetRows } from '@/lib/crm/read-sheet'
 import { getMonthDays, isTestTitle } from '@/lib/crm/utils'
 import { getStudentStats, syncStudentMoves } from '@/lib/crm/students'
@@ -77,8 +77,7 @@ export async function GET(req: NextRequest) {
       const month = searchParams.get('month')
       if (!month) return NextResponse.json({ error: 'month required' }, { status: 400 })
       if (searchParams.get('fresh') === '1') revalidateTag(`crm-hunters:${month}`, 'max')
-      const [report, plans] = await Promise.all([getHunterReport(month), getHunterPlans()])
-      return NextResponse.json({ ...report, plans })
+      return NextResponse.json(await getHunterReport(month))
     }
 
     if (action === 'students') {
@@ -169,9 +168,24 @@ export async function POST(req: NextRequest) {
       dropCache()
       return NextResponse.json({ ok: true })
     }
-    if (action === 'saveHunterPlans') {
-      await saveHunterPlans(body.plans ?? {})
+    // Ставки оплаты и планы хантеров: сумма зарплаты лежит внутри отчёта,
+    // поэтому после правки кэш месяца сбрасывается — иначе на экране старая сумма
+    if (action === 'saveHunterSettings') {
+      await saveHunterSettings(body.settings ?? {})
+      if (body.monthKey) revalidateTag(`crm-hunters:${body.monthKey}`, 'max')
+      else revalidateTag('crm', 'max')
       return NextResponse.json({ ok: true })
+    }
+    if (action === 'saveHunterNote') {
+      await saveHunterNote(body.monthKey, String(body.note ?? ''))
+      if (body.monthKey) revalidateTag(`crm-hunters:${body.monthKey}`, 'max')
+      return NextResponse.json({ ok: true })
+    }
+    // Ручная фиксация месяца: снимок статистики, пока сырые звонки ещё не уехали в архив
+    if (action === 'freezeHunters') {
+      const res = await freezeHunterMonth(body.monthKey, body.force === true)
+      if (body.monthKey) revalidateTag(`crm-hunters:${body.monthKey}`, 'max')
+      return NextResponse.json({ ok: res.status === 'frozen', ...res })
     }
     if (action === 'saveGroups') {
       await saveMergedGroups(body.groups ?? [])

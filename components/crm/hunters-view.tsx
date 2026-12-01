@@ -1,410 +1,462 @@
 'use client'
 
-import { useState, useEffect, useMemo, useCallback } from 'react'
-import type { HunterReport, HunterDay, HunterPlan } from '@/lib/crm/types'
-import { t, tc, INTL_LOCALE, LOCALE } from '@/lib/i18n'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { HunterDayStat, HunterPay, HunterReport, HunterRoles, HunterSettings } from '@/lib/crm/types'
+import { DEFAULT_PAY, DEFAULT_ROLES } from '@/lib/crm/hunter-pay'
+import { HunterPayBlock } from './hunters-pay'
+import { HunterExpertBlock } from './hunters-expert'
+import { Bar, Metric, Section, TONE_COLOR, TONE_MARK, mono, n, n1, pctText, toneOf } from './hunters-ui'
+import { INTL_LOCALE, t } from '@/lib/i18n'
 
-const COLORS = ['var(--accent)', 'var(--green)', 'var(--yellow)']
-const NF = new Intl.NumberFormat(INTL_LOCALE)
-const DEC = LOCALE === 'en' ? '.' : ','
-const n = (v: number) => NF.format(Math.round(v))
-const TONE = { ok: 'var(--green)', near: 'var(--yellow)', bad: 'var(--red)' } as const
-type Status = keyof typeof TONE | null
+const dayNum = (iso: string) => String(Number(iso.slice(8, 10)))
+const weekdayShort = (iso: string) =>
+  new Date(`${iso}T00:00:00Z`).toLocaleDateString(INTL_LOCALE, { weekday: 'short', timeZone: 'UTC' })
+const dateFull = (iso: string) =>
+  new Date(`${iso}T00:00:00Z`).toLocaleDateString(INTL_LOCALE, { day: 'numeric', month: 'long', timeZone: 'UTC' })
 
-const isoWeekday = (iso: string) => (new Date(iso + 'T00:00:00Z').getUTCDay() + 6) % 7
-const isWeekend = (iso: string) => isoWeekday(iso) >= 5
-const workDaysIn = (list: string[]) => list.filter(d => !isWeekend(d)).length
-
-type Row = {
-  key: string
-  label: string
-  get?: (d: HunterDay) => number | null
-  num?: (d: HunterDay) => number
-  den?: (d: HunterDay) => number
-  agg: 'sum' | 'avg' | 'med' | 'ratio'
-  plan?: keyof HunterPlan
-  normKey?: keyof HunterPlan
-  lower?: boolean
-  decimals?: number
-  suffix?: string
-  conv?: boolean
+const hours = (min: number) => {
+  const h = Math.floor(min / 60)
+  const m = Math.round(min % 60)
+  return h ? `${n(h)} ${t('ч')} ${n(m)} ${t('мин')}` : `${n(m)} ${t('мин')}`
 }
 
-const GROUPS: { title: string; hint: string; rows: Row[] }[] = [
-  { title: 'Звонки', hint: 'сколько набрал, сколько раз поговорил и сколько наговорил минут', rows: [
-    { key: 'calls', label: 'наборов', get: d => d.calls, agg: 'sum', plan: 'calls' },
-    { key: 'talks', label: 'разговоров', get: d => d.talks, agg: 'sum', plan: 'talks' },
-    { key: 'minutes', label: 'минут', get: d => d.minutes, agg: 'sum', plan: 'minutes' },
-    { key: 'dozvon', label: 'дозвон', agg: 'ratio', num: d => d.talks, den: d => d.calls, normKey: 'dozvon', suffix: ' %', conv: true },
-  ] },
-  { title: 'Собеседования', hint: 'от полученной заявки до состоявшейся встречи, с конверсией на каждом переходе', rows: [
-    { key: 'leads', label: 'лидов получил', get: d => d.leads, agg: 'sum', plan: 'leads' },
-    { key: 'conv1', label: '→ назначил', agg: 'ratio', num: d => d.booked, den: d => d.leads, normKey: 'conv1', suffix: ' %', conv: true },
-    { key: 'booked', label: 'назначено', get: d => d.booked, agg: 'sum', plan: 'booked' },
-    { key: 'conv2', label: '→ дошли', agg: 'ratio', num: d => d.held, den: d => d.booked, normKey: 'conv2', suffix: ' %', conv: true },
-    { key: 'held', label: 'проведено', get: d => d.held, agg: 'sum' },
-  ] },
-  { title: 'Качество работы', hint: 'скорость первого набора в рабочее время и оценка разговора по скрипту', rows: [
-    { key: 'reactWork', label: 'реакция, мин', get: d => d.reactWork, agg: 'med', normKey: 'reactWork', lower: true },
-    { key: 'score', label: 'балл за скрипт', get: d => d.score, agg: 'avg', normKey: 'score', decimals: 1 },
-  ] },
-]
-
-const PLAN_FIELDS: { key: keyof HunterPlan; label: string }[] = [
-  { key: 'leads', label: 'Лидов' }, { key: 'calls', label: 'Наборов' },
-  { key: 'talks', label: 'Разговоров' }, { key: 'minutes', label: 'Минут' }, { key: 'booked', label: 'Назначено' },
-]
-const NORM_FIELDS: { key: keyof HunterPlan; label: string }[] = [
-  { key: 'dozvon', label: 'Дозвон, %' }, { key: 'conv1', label: 'Лид → назначил, %' },
-  { key: 'conv2', label: 'Назначено → дошли, %' }, { key: 'reactWork', label: 'Реакция, мин' }, { key: 'score', label: 'Балл' },
+const SEG: { key: 'talk' | 'miss' | 'self' | 'err'; label: string; color: string }[] = [
+  { key: 'talk', label: 'Разговор', color: 'var(--green)' },
+  { key: 'miss', label: 'Не дозвонились', color: 'var(--surface2)' },
+  { key: 'self', label: 'Сбросил сам', color: 'var(--yellow)' },
+  { key: 'err', label: 'Сбой связи', color: 'var(--red)' },
 ]
 
 export function HuntersView({ monthKey }: { monthKey: string }) {
   const [report, setReport] = useState<HunterReport | null>(null)
-  const [plans, setPlans] = useState<Record<string, HunterPlan>>({})
-  const [busy, setBusy] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
+  const [freezing, setFreezing] = useState(false)
+  const [settings, setSettings] = useState<Record<string, HunterSettings>>({})
+  const noteRef = useRef<HTMLTextAreaElement | null>(null)
 
-  const load = useCallback(async (fresh = false) => {
-    setBusy(true); setError('')
+  const load = useCallback(async (fresh: boolean) => {
+    if (fresh) setRefreshing(true); else setLoading(true)
     try {
-      const r = await fetch(`/api/crm?action=hunters&month=${monthKey}${fresh ? '&fresh=1' : ''}`).then(x => x.json())
-      if (r?.error) { setError(String(r.error)); return }
-      setReport(r); setPlans(r.plans ?? {})
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    } finally { setBusy(false) }
+      const res = await fetch(`/api/crm?action=hunters&month=${monthKey}${fresh ? '&fresh=1' : ''}`)
+      const data = (await res.json()) as HunterReport
+      setReport(data)
+      setSettings(data.settings ?? {})
+      if (noteRef.current) noteRef.current.value = data.note ?? ''
+    } finally { setLoading(false); setRefreshing(false) }
   }, [monthKey])
 
-  // Загрузка отвязана от рендера: состояние меняется уже после ответа сервера
-  useEffect(() => {
-    let alive = true
-    fetch(`/api/crm?action=hunters&month=${monthKey}`)
-      .then(x => x.json())
-      .then(r => {
-        if (!alive) return
-        if (r?.error) setError(String(r.error))
-        else { setReport(r); setPlans(r.plans ?? {}) }
-      })
-      .catch(e => { if (alive) setError(e instanceof Error ? e.message : String(e)) })
+  useEffect(() => { let alive = true
+    ;(async () => { await load(false); if (!alive) return })()
     return () => { alive = false }
-  }, [monthKey])
+  }, [load])
 
-  const savePlans = useCallback(async (next: Record<string, HunterPlan>) => {
-    setPlans(next); setSaving(true)
+  // Ставки правятся часто, поэтому сумма считается здесь же, тем же кодом, что на сервере:
+  // ждать пересчёта месяца ради одной цифры незачем
+  const saveSettings = useCallback(async (next: Record<string, HunterSettings>) => {
+    setSettings(next); setSaving(true)
     try {
       await fetch('/api/crm', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'saveHunterPlans', plans: next }) })
+        body: JSON.stringify({ action: 'saveHunterSettings', settings: next, monthKey }) })
     } finally { setSaving(false) }
-  }, [])
+  }, [monthKey])
 
-  // Дни, в которые хоть кто-то звонил: пустые числа месяца не рисуем,
-  // иначе будущее выглядит как провал плана
-  const days = useMemo(() => {
-    if (!report) return []
-    return report.days.filter(d => report.hunters.some(h => (h.days.find(x => x.date === d)?.calls ?? 0) > 0))
-  }, [report])
+  const patchPay = useCallback((name: string, patch: Partial<HunterPay>) => {
+    const cur = settings[name] ?? { pay: DEFAULT_PAY, roles: DEFAULT_ROLES }
+    saveSettings({ ...settings, [name]: { ...cur, pay: { ...cur.pay, ...patch } } })
+  }, [settings, saveSettings])
 
-  const weeks = useMemo(() => {
-    const out: { key: string; days: string[] }[] = []
-    days.forEach(iso => {
-      const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - isoWeekday(iso))
-      const key = d.toISOString().slice(0, 10)
-      const w = out.find(x => x.key === key)
-      if (w) w.days.push(iso); else out.push({ key, days: [iso] })
-    })
-    return out.sort((a, b) => a.key.localeCompare(b.key))
-  }, [days])
+  const patchRoles = useCallback((name: string, patch: Partial<HunterRoles>) => {
+    const cur = settings[name] ?? { pay: DEFAULT_PAY, roles: DEFAULT_ROLES }
+    saveSettings({ ...settings, [name]: { ...cur, roles: { ...cur.roles, ...patch } } })
+  }, [settings, saveSettings])
 
-  if (!report && !error) return (
-    <div className="flex items-center justify-center py-20 gap-3">
-      <span className="w-4 h-4 rounded-full border-2 border-white/20 border-t-white/70 animate-spin" />
-      <span className="text-sm" style={{ color: 'var(--text2)' }}>{t('Собираем звонки и разборы…')}</span>
-    </div>
-  )
-  if (error) return <p className="text-sm py-6" style={{ color: 'var(--red)' }}>{t('Не удалось загрузить: {error}', { error })}</p>
-  if (!report || !report.hunters.length) return <p className="text-sm py-6" style={{ color: 'var(--text2)' }}>{t('Хантеры не заданы в настройках.')}</p>
+  const saveNote = useCallback(async (text: string) => {
+    setSaving(true)
+    try {
+      await fetch('/api/crm', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'saveHunterNote', monthKey, note: text }) })
+    } finally { setSaving(false) }
+  }, [monthKey])
 
-  const planOf = (name: string, key: keyof HunterPlan) => plans[name]?.[key] ?? 0
-  const live = (d?: HunterDay) => Boolean(d && d.calls > 0)
+  const freeze = useCallback(async () => {
+    setFreezing(true)
+    try {
+      await fetch('/api/crm', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'freezeHunters', monthKey, force: true }) })
+      await load(true)
+    } finally { setFreezing(false) }
+  }, [monthKey, load])
 
-  function dayVal(h: HunterReport['hunters'][0], row: Row, iso: string): number | null {
-    const d = h.days.find(x => x.date === iso)
-    if (!live(d)) return null
-    if (row.agg === 'ratio') { const den = row.den!(d!); return den ? row.num!(d!) / den * 100 : null }
-    return row.get!(d!)
+  const monthOver = useMemo(() => !!report && report.monthKey < report.today.slice(0, 7), [report])
+
+  if (loading) {
+    return (
+      <div className="flex items-center gap-2 py-16 justify-center text-sm" style={{ color: 'var(--text2)' }}>
+        <span className="w-4 h-4 rounded-full border-2 border-white/20 border-t-white/70 animate-spin" />
+        {t('Считаем звонки за месяц…')}
+      </div>
+    )
   }
-  function rangeVal(h: HunterReport['hunters'][0], row: Row, list: string[]): number | null {
-    const ds = list.map(iso => h.days.find(x => x.date === iso)).filter(live) as HunterDay[]
-    if (!ds.length) return null
-    if (row.agg === 'ratio') {
-      const den = ds.reduce((s, d) => s + row.den!(d), 0)
-      return den ? ds.reduce((s, d) => s + row.num!(d), 0) / den * 100 : null
-    }
-    const vals = ds.map(row.get!).filter((v): v is number => v != null)
-    if (!vals.length) return null
-    if (row.agg === 'sum') return vals.reduce((s, v) => s + v, 0)
-    if (row.agg === 'avg') return vals.reduce((s, v) => s + v, 0) / vals.length
-    const s = [...vals].sort((a, b) => a - b); return s[Math.floor(s.length / 2)]
-  }
-  const fmt = (row: Row, v: number | null) => v == null ? ''
-    : row.agg === 'ratio' ? Math.round(v) + (row.suffix ?? '')
-    : row.decimals ? String(Math.round(v * 10) / 10).replace('.', DEC) : n(v)
 
-  function targetFor(row: Row, list: string[], name: string): number | null {
-    if (row.plan && planOf(name, row.plan) > 0) return planOf(name, row.plan) * Math.max(1, workDaysIn(list))
-    if (row.normKey && planOf(name, row.normKey) > 0) return planOf(name, row.normKey)
-    return null
+  if (!report || !report.hunters.length) {
+    return (
+      <div className="rounded-2xl p-6 text-sm" style={{ background: 'var(--surface)', border: '1px solid var(--border)', color: 'var(--text2)' }}>
+        {t('За этот месяц звонков нет. Список хантеров задаётся в таблице маркетинга, звонки приходят из таблицы телефонии.')}
+      </div>
+    )
   }
-  function statusOf(row: Row, v: number | null, list: string[], name: string): Status {
-    if (v == null) return null
-    const t = targetFor(row, list, name)
-    if (t == null) return null
-    const ratio = row.lower ? t / v : v / t
-    return ratio >= 1 ? 'ok' : ratio >= 0.7 ? 'near' : 'bad'
-  }
-  const cellBg = (st: Status, weekend: boolean, strength: number) =>
-    weekend ? 'transparent' : st ? `color-mix(in srgb, ${TONE[st]} ${strength}%, transparent)` : 'transparent'
 
   return (
     <div>
-      <PlanPanel
-        hunters={report.hunters} plans={plans} saving={saving} days={days}
-        onChange={(name, key, value) => savePlans({ ...plans, [name]: { ...plans[name], [key]: value } })}
-      />
-
-      <div className="grid gap-3 mb-5" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(224px,1fr))' }}>
-        {report.hunters.map((h, hi) => {
-          const calls = rangeVal(h, GROUPS[0].rows[0], days) ?? 0
-          const target = targetFor(GROUPS[0].rows[0], days, h.name)
-          const share = target ? Math.round(calls / target * 100) : null
-          const st = statusOf(GROUPS[0].rows[0], calls, days, h.name)
-          const booked = rangeVal(h, GROUPS[1].rows[2], days) ?? 0
-          const held = rangeVal(h, GROUPS[1].rows[4], days) ?? 0
-          return (
-            <div key={h.name} className="rounded-2xl p-4" style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderLeft: `3px solid ${COLORS[hi % 3]}` }}>
-              <div className="font-semibold mb-1.5" style={{ color: 'var(--text)' }}>{h.short}</div>
-              <div className="flex items-baseline gap-2">
-                <span className="text-2xl font-semibold" style={{ fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}>{n(calls)}</span>
-                <span className="text-xs" style={{ color: 'var(--text2)' }}>{tc('crm', 'наборов')}{target ? t(' из {n}', { n: n(target) }) : ''}</span>
-              </div>
-              {share != null && (
-                <>
-                  <div className="h-1.5 rounded mt-2 mb-1.5 overflow-hidden" style={{ background: 'var(--surface2)' }}>
-                    <div className="h-full rounded" style={{ width: `${Math.min(100, share)}%`, background: st ? TONE[st] : COLORS[hi % 3] }} />
-                  </div>
-                  <div className="text-xs" style={{ color: st ? TONE[st] : 'var(--text2)' }}>{t('{share} % плана по звонкам', { share })}</div>
-                </>
-              )}
-              <div className="text-xs mt-1.5" style={{ color: 'var(--text2)' }}>
-                {tc('crm', 'собеседований')} <b style={{ color: 'var(--text)' }}>{n(booked)}</b> {tc('crm', '→ дошло')} <b style={{ color: 'var(--text)' }}>{n(held)}</b>
-                {booked ? ` · ${Math.round(held / booked * 100)} %` : ''}
-              </div>
-            </div>
-          )
-        })}
+      {/* Шапка: когда посчитано, откуда нормативы, закрыт ли месяц снимком */}
+      <div className="flex items-center justify-between gap-3 flex-wrap mb-1">
+        <div className="text-xs" style={{ color: 'var(--text2)' }}>
+          {t('Данные на {time}', { time: new Date(report.computedAt).toLocaleString(INTL_LOCALE, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) })}
+          {report.normsFrom && ` · ${t('нормативы с листа «{sheet}»', { sheet: report.normsFrom })}`}
+          {saving && ` · ${t('сохраняем…')}`}
+        </div>
+        <div className="flex items-center gap-2">
+          {monthOver && !report.frozen && (
+            <button onClick={freeze} disabled={freezing} className="text-xs px-3 py-1.5 rounded-lg"
+              style={{ background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text)', cursor: freezing ? 'default' : 'pointer' }}>
+              {freezing ? t('Фиксируем…') : t('Зафиксировать месяц')}
+            </button>
+          )}
+          <button onClick={() => load(true)} disabled={refreshing} className="text-xs px-3 py-1.5 rounded-lg flex items-center gap-1.5"
+            style={{ background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text)', cursor: refreshing ? 'default' : 'pointer' }}>
+            {refreshing && <span className="w-3 h-3 rounded-full border-2 border-white/20 border-t-white/70 animate-spin" />}
+            {refreshing ? t('Пересчитываем…') : t('Пересчитать')}
+          </button>
+        </div>
       </div>
 
-      {GROUPS.map(group => (
-        <div key={group.title} className="mb-4">
-          <div className="flex items-baseline gap-2.5 flex-wrap mb-2">
-            <b className="text-sm" style={{ color: 'var(--text)' }}>{tc('crm', group.title)}</b>
-            <span className="text-xs" style={{ color: 'var(--text2)' }}>{tc('crm', group.hint)}</span>
-          </div>
-          <div className="rounded-2xl overflow-x-auto" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
-            <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: 1020 }}>
-              <thead>
-                <tr>
-                  <th className="px-3 py-2.5 text-left text-[10px] uppercase tracking-wider sticky left-0" style={{ color: 'var(--text2)', background: 'var(--surface2)', zIndex: 3, minWidth: 148, borderBottom: '1px solid var(--border)' }}>{tc('crm', 'Хантер')}</th>
-                  <th className="px-3 py-2.5 text-left text-[10px] uppercase tracking-wider sticky" style={{ left: 148, color: 'var(--text2)', background: 'var(--surface2)', zIndex: 3, minWidth: 96, borderBottom: '1px solid var(--border)' }}>{tc('crm', 'Показатель')}</th>
-                  {weeks.map((w, wi) => (
-                    <WeekHead key={w.key} week={w} index={wi} />
-                  ))}
-                  <th className="px-3 py-2.5 text-right text-[10px] uppercase tracking-wider" style={{ color: 'var(--text2)', background: 'color-mix(in srgb, var(--accent) 20%, var(--surface2))', minWidth: 64, borderBottom: '1px solid var(--border)' }}>{tc('crm', 'месяц')}</th>
+      {report.frozen && (
+        <div className="rounded-xl px-3 py-2 text-xs mb-2" style={{ background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text2)' }}>
+          {t('Месяц закрыт: цифры взяты из снимка. Сырые звонки прошлых месяцев уезжают в архивную таблицу, поэтому пересчитать их заново нельзя.')}
+        </div>
+      )}
+
+      {/* Главное — выводы руками: цифры их не заменяют */}
+      <Section title={t('Главное')} hint={t('Выводы за месяц — пишутся руками и сохраняются вместе с месяцем.')}>
+        <textarea ref={noteRef} defaultValue={report.note} rows={4}
+          placeholder={t('Что важно знать про этот месяц: кто вытащил план, где провалились, что меняем.')}
+          onBlur={e => { if (e.target.value !== report.note) saveNote(e.target.value) }}
+          style={{ font: 'inherit', fontSize: 13, lineHeight: 1.55, width: '100%', resize: 'vertical',
+            padding: '10px 12px', borderRadius: 14, border: '1px solid var(--border)',
+            background: 'var(--surface)', color: 'var(--text)', outline: 'none' }} />
+      </Section>
+
+      {/* План и факт: по карточке на человека */}
+      <Section title={t('План и факт за месяц')}
+        hint={t('Нормы спрашиваются только за прошедшие будние дни. Наборы — исходящие и принятые входящие без сброшенных самим: тот же счёт, что в таблице звонков и в зарплате.')}>
+        <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(268px, 1fr))' }}>
+          {report.hunters.map(h => {
+            const roles = settings[h.name]?.roles ?? DEFAULT_ROLES
+            const bookDay = roles.bookDay > 0
+            const bookFact = bookDay ? h.bookMonth / (h.evalDays || 1) : h.bookFact
+            const bookPlan = bookDay ? roles.bookDay : h.bookPlan
+            return (
+              <div key={h.name} className="rounded-2xl p-4" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+                <div className="flex items-baseline justify-between gap-2">
+                  <b style={{ fontSize: 15, color: 'var(--text)' }}>{h.short}</b>
+                  <span className="text-[11px]" style={{ color: 'var(--text2)' }}>
+                    {h.share < 1 ? t('доля ставки {share}', { share: n1(h.share) }) : ''}
+                  </span>
+                </div>
+                <div className="flex gap-1.5 flex-wrap mt-1">
+                  {h.norm.firstDay && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded-md" style={{ background: 'var(--surface2)', color: 'var(--text2)' }}>
+                      {t('с {date}', { date: dateFull(h.norm.firstDay) })}
+                    </span>
+                  )}
+                  {h.expertName && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded-md" style={{ background: 'var(--surface2)', color: 'var(--text2)' }}>
+                      {t('хантер и эксперт')}
+                    </span>
+                  )}
+                  {h.weekendDays > 0 && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded-md" style={{ background: 'var(--surface2)', color: 'var(--text2)' }}>
+                      {t('звонил в выходные: {days}', { days: n(h.weekendDays) })}
+                    </span>
+                  )}
+                </div>
+
+                <Metric label={t('Наборов в будний день')} fact={h.officialAvg} plan={h.norm.dials}
+                  hint={t('за месяц {total}', { total: n(h.officialTotal) })} />
+                <Metric label={t('Разговора в будний день, мин')} fact={h.talkAvgMin} plan={h.norm.talkMin}
+                  hint={t('за месяц {total}', { total: hours(h.talkTotalMin) })} />
+                <Metric label={bookDay ? t('Записей в будний день') : t('Записей за закрытые недели')}
+                  fact={bookFact} plan={bookPlan}
+                  hint={t('за месяц {total}', { total: n(h.bookMonth) })} />
+
+                <div className="text-[11px] mt-3 pt-2.5" style={{ borderTop: '1px solid var(--border)', color: 'var(--text2)' }}>
+                  {t('Норма наборов — {a} из {b}, разговора — {c} из {b}.', { a: n(h.officialOk), b: n(h.evalDays), c: n(h.talkOk) })}
+                  {' '}
+                  {t('Без сбоев связи: {real} в день.', { real: n1(h.realAvg) })}
+                  {h.wa.count > 0 && ` ${t('Плюс {calls} по WhatsApp, {min} мин.', { calls: n(h.wa.count), min: n(h.wa.minutes) })}`}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </Section>
+
+      <Heat report={report} metric="dials" />
+      <Heat report={report} metric="talk" />
+
+      {/* Записи на консультацию: спрашиваются неделями, а не днями */}
+      <Section title={t('Записи на консультацию по неделям')}
+        hint={t('Источник — «Итоги» таблицы собеседований, раздел «По хантерам», неделя считается по дате собеседования. Неполная неделя новенького урезает и план.')}>
+        <div className="rounded-2xl overflow-x-auto" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+          <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: 560 }}>
+            <thead>
+              <tr>
+                <th className="px-3 py-2.5 text-left text-[10px] uppercase tracking-wider"
+                  style={{ color: 'var(--text2)', background: 'var(--surface2)', borderBottom: '1px solid var(--border)', minWidth: 132 }}>
+                  {t('Хантер')}
+                </th>
+                {report.hunters[0].weeks.map(w => (
+                  <th key={w.from} className="px-3 py-2.5 text-right text-[11px] font-semibold whitespace-nowrap"
+                    style={{ color: w.done ? 'var(--text)' : 'var(--text2)', background: 'var(--surface2)', borderBottom: '1px solid var(--border)' }}>
+                    {w.label}
+                    {!w.done && <span className="block text-[10px] font-normal">{t('идёт')}</span>}
+                    {w.partial && w.done && <span className="block text-[10px] font-normal" style={{ color: 'var(--text2)' }}>{t('неполная')}</span>}
+                  </th>
+                ))}
+                <th className="px-3 py-2.5 text-right text-[11px] font-semibold"
+                  style={{ color: 'var(--text)', background: 'var(--surface2)', borderBottom: '1px solid var(--border)' }}>
+                  {t('За месяц')}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.hunters.map(h => (
+                <tr key={h.name}>
+                  <td className="px-3 py-2 text-sm whitespace-nowrap" style={{ borderBottom: '1px solid var(--border)' }}>{h.short}</td>
+                  {h.weeks.map(w => {
+                    const pct = w.plan ? w.fact / w.plan : 0
+                    const tn = toneOf(pct)
+                    return (
+                      <td key={w.from} className="px-3 py-2 text-right" style={{ borderBottom: '1px solid var(--border)', minWidth: 96 }}
+                        title={w.plan === null ? t('В эту неделю он ещё не работал') : t('{ndays} рабочих дней в месяце', { ndays: n(w.ndays) })}>
+                        <div style={{ ...mono, fontSize: 14, color: w.plan && w.done ? TONE_COLOR[tn] : 'var(--text)' }}>
+                          {n(w.fact)}
+                          {w.plan !== null && <span className="text-[11px]" style={{ color: 'var(--text2)' }}> / {n1(w.plan)}</span>}
+                        </div>
+                        {w.plan !== null && w.done && <Bar pct={pct} tone={tn} />}
+                      </td>
+                    )
+                  })}
+                  <td className="px-3 py-2 text-right" style={{ borderBottom: '1px solid var(--border)' }}>
+                    <div style={{ ...mono, fontSize: 14 }}>{n(h.bookMonth)}</div>
+                    <div className="text-[11px]" style={{ ...mono, color: 'var(--text2)' }}>
+                      {t('пришли {held}', { held: n(h.held) })} · {t('предоплат {prepay}', { prepay: n(h.prepay) })}
+                    </div>
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {report.hunters.map((h, hi) => group.rows.map((row, ri) => {
-                  const lastRow = ri === group.rows.length - 1
-                  const bb = lastRow ? '2px solid var(--border)' : '1px solid var(--border)'
-                  return (
-                    <tr key={h.name + row.key}>
-                      {ri === 0 && (
-                        <td rowSpan={group.rows.length} className="px-3 py-2.5 sticky left-0" style={{ background: 'var(--surface)', zIndex: 2, borderBottom: '2px solid var(--border)', verticalAlign: 'middle' }}>
-                          <span className="flex items-center gap-2 whitespace-nowrap font-medium text-sm">
-                            <i style={{ width: 9, height: 9, borderRadius: 5, background: COLORS[hi % 3], flex: 'none' }} />{h.short}
-                          </span>
-                        </td>
-                      )}
-                      <td className="px-3 py-2.5 sticky text-left whitespace-nowrap" style={{ left: 148, background: 'var(--surface)', zIndex: 2, borderBottom: bb, fontSize: 11.5, color: 'var(--text2)', paddingLeft: row.conv ? 20 : 12, fontStyle: row.conv ? 'italic' : 'normal' }}>{tc('crm', row.label)}</td>
-                      {weeks.map(w => (
-                        <WeekCells key={w.key} week={w} bb={bb}
-                          dayCell={(iso, di) => {
-                            const v = dayVal(h, row, iso)
-                            const st = statusOf(row, v, [iso], h.name)
-                            return (
-                              <td key={iso} className="text-center" style={{ padding: '5px 3px', borderBottom: bb, borderLeft: di === 0 ? '2px solid var(--text2)' : undefined, background: cellBg(st, isWeekend(iso), 34), opacity: isWeekend(iso) ? 0.4 : 1 }}>
-                                <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, fontVariantNumeric: 'tabular-nums' }}>{fmt(row, v)}</span>
-                              </td>
-                            )
-                          }}
-                          totalCell={() => {
-                            const wv = rangeVal(h, row, w.days)
-                            const wst = statusOf(row, wv, w.days, h.name)
-                            return (
-                              <td className="text-center font-semibold" style={{ borderBottom: bb, borderLeft: '2px solid var(--accent)', background: cellBg(wst, false, 58) || 'color-mix(in srgb, var(--accent) 7%, transparent)' }}>
-                                <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{fmt(row, wv) || '—'}</span>
-                              </td>
-                            )
-                          }} />
-                      ))}
-                      {(() => {
-                        const mv = rangeVal(h, row, days)
-                        const mst = statusOf(row, mv, days, h.name)
-                        return (
-                          <td className="px-3 text-right" style={{ borderBottom: bb, fontWeight: 700, background: cellBg(mst, false, 62) }}>
-                            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 13, fontVariantNumeric: 'tabular-nums' }}>{fmt(row, mv) || '—'}</span>
-                          </td>
-                        )
-                      })()}
-                    </tr>
-                  )
-                }))}
-              </tbody>
-            </table>
-          </div>
+              ))}
+            </tbody>
+          </table>
         </div>
-      ))}
+      </Section>
 
-      <div className="mt-5">
-        <div className="flex items-baseline gap-2.5 flex-wrap mb-2">
-          <b className="text-sm" style={{ color: 'var(--text)' }}>{t('Выполнение плана за месяц')}</b>
-          <span className="text-xs" style={{ color: 'var(--text2)' }}>{t('доля от личного плана; у реакции меньше — лучше, поэтому считается наоборот')}</span>
-        </div>
-        <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(262px,1fr))' }}>
-          {GROUPS.flatMap(g => g.rows.map(row => (
-            <div key={g.title + row.key} className="rounded-2xl" style={{ background: 'var(--surface)', border: '1px solid var(--border)', padding: '13px 14px' }}>
-              <b className="text-xs block mb-2" style={{ color: 'var(--text)' }}>{tc('crm', g.title)} · {tc('crm', row.label).replace('→ ', '')}</b>
-              {report.hunters.map((h, hi) => {
-                const v = rangeVal(h, row, days)
-                const t = targetFor(row, days, h.name)
-                const share = (v == null || !t) ? null : (row.lower ? t / v : v / t) * 100
-                const st = statusOf(row, v, days, h.name)
-                const col = st ? TONE[st] : COLORS[hi % 3]
-                return (
-                  <div key={h.name} className="mb-2">
-                    <div className="flex justify-between items-baseline gap-2" style={{ fontSize: 11.5 }}>
-                      <span className="flex items-center gap-1.5" style={{ color: 'var(--text2)' }}>
-                        <i style={{ width: 8, height: 8, borderRadius: 4, background: COLORS[hi % 3] }} />{h.short}
-                      </span>
-                      <span style={{ fontFamily: 'var(--font-mono)' }}>
-                        <b>{fmt(row, v) || '—'}</b>{t ? <span style={{ color: 'var(--text2)' }}> / {fmt(row, t)}</span> : null}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2 mt-1">
-                      <div className="flex-1 rounded overflow-hidden" style={{ height: 7, background: 'var(--surface2)' }}>
-                        <div style={{ width: `${share == null ? 0 : Math.min(100, Math.max(2, share))}%`, height: '100%', background: col }} />
-                      </div>
-                      <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, width: 38, textAlign: 'right', color: st ? col : 'var(--text2)' }}>
-                        {share == null ? '—' : Math.round(share) + '%'}
+      {/* Состав наборов: один и тот же набор может быть разговором, недозвоном или обрывом связи */}
+      <Section title={t('Из чего состоят наборы')}
+        hint={t('Доли считаются от исходящих. «Сбросил сам» вычитается из наборов целиком, как в зарплате, хотя часть таких сбросов — обрыв связи на стороне телефонии.')}>
+        <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(268px, 1fr))' }}>
+          {report.hunters.map(h => {
+            const total = SEG.reduce((s, g) => s + h.groups[g.key], 0) || 1
+            return (
+              <div key={h.name} className="rounded-2xl p-4" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+                <div className="flex items-baseline justify-between gap-2 mb-2">
+                  <b style={{ fontSize: 15, color: 'var(--text)' }}>{h.short}</b>
+                  <span className="text-[11px]" style={{ ...mono, color: 'var(--text2)' }}>
+                    {t('{total} исходящих', { total: n(total) })}
+                  </span>
+                </div>
+                <div className="flex rounded-lg overflow-hidden" style={{ height: 10 }}>
+                  {SEG.map(g => h.groups[g.key] > 0 && (
+                    <div key={g.key} title={`${t(g.label)}: ${n(h.groups[g.key])}`}
+                      style={{ width: `${(h.groups[g.key] / total) * 100}%`, background: g.color }} />
+                  ))}
+                </div>
+                <div className="flex flex-col gap-1 mt-2.5">
+                  {SEG.map(g => (
+                    <div key={g.key} className="flex items-center gap-2 text-xs">
+                      <span style={{ width: 9, height: 9, borderRadius: 3, background: g.color, flexShrink: 0 }} />
+                      <span style={{ color: 'var(--text2)', flex: 1 }}>{t(g.label)}</span>
+                      <span style={{ ...mono, color: 'var(--text)' }}>{n(h.groups[g.key])}</span>
+                      <span style={{ ...mono, color: 'var(--text2)', width: 42, textAlign: 'right' }}>
+                        {pctText(h.groups[g.key] / total)}
                       </span>
                     </div>
+                  ))}
+                </div>
+                {h.groups.err >= 200 && (
+                  <div className="text-[11px] mt-2.5 pt-2" style={{ borderTop: '1px solid var(--border)', color: 'var(--text2)' }}>
+                    {t('Сбои связи легли на {nums} номеров, до {top} наборов на один номер.', { nums: n(h.errNums), top: n(h.errTop) })}
+                    {h.errGapSec !== null && ` ${t('Средняя пауза между ними — {sec} с: похоже на автодозвон.', { sec: n(h.errGapSec) })}`}
                   </div>
-                )
-              })}
-            </div>
-          )))}
+                )}
+                <div className="text-[11px] mt-2" style={{ color: 'var(--text2)' }}>
+                  {t('Разговоров {talks}, из них дольше минуты {long}.', { talks: n(h.talksTotal), long: n(h.talks60Total) })}
+                </div>
+              </div>
+            )
+          })}
         </div>
-      </div>
+      </Section>
 
-      <p className="text-xs mt-4" style={{ color: 'var(--text2)' }}>
-        {t('Зелёная ячейка — план взят, жёлтая 70–99 %, красная ниже 70 %. Суббота и воскресенье приглушены: план с них не спрашивается.')}
-        {report.computedAt && <> {t('Данные на {time}.', { time: new Date(report.computedAt).toLocaleTimeString(INTL_LOCALE, { hour: '2-digit', minute: '2-digit' }) })}</>}
-        {' '}<button onClick={() => load(true)} disabled={busy} style={{ background: 'none', border: 0, padding: 0, color: 'var(--accent)', cursor: busy ? 'default' : 'pointer', font: 'inherit', opacity: busy ? 0.6 : 1 }}>{busy ? t('Считаем…') : tc('crm', 'Пересчитать')}</button>
-      </p>
+      <HunterExpertBlock report={report} />
+
+      <HunterPayBlock hunters={report.hunters} settings={settings} saving={saving}
+        onPay={patchPay} onRoles={patchRoles} />
+
+      {/* Как считалось: без этого блока цифры спорные */}
+      <Section title={t('Как считалось')}>
+        <ul className="text-xs flex flex-col gap-1.5" style={{ color: 'var(--text2)', paddingLeft: 18, listStyle: 'disc', maxWidth: 860 }}>
+          <li>{t('Звонки — сырые записи телефонии из таблицы звонков; записи, проведённые и предоплаты — «Итоги» таблицы собеседований.')}</li>
+          <li>{t('Набор — исходящий звонок или принятый входящий, из которых вычтены сброшенные самим. По этому счёту считает лист месяца и начисляется оплата.')}</li>
+          <li>{t('Вторая цифра — без сбоев связи: из исходящих убраны сброшенные самим, ошибки связи, коды ответа и запреты.')}</li>
+          <li>{t('Нормы спрашиваются только за прошедшие будние дни. Сегодняшний день помечен «идёт», дни до выхода человека на работу не оцениваются.')}</li>
+          <li>{t('Дни вне оценки задаются в блоке нормативов листа месяца: при сбое телефонии все исходящие помечаются как сброшенные самим, и день становится бессмысленным.')}</li>
+          <li>{t('Неделя записей считается по дате собеседования, с понедельника по субботу, как в «Итогах».')}</li>
+          <li>{t('Звонки по WhatsApp телефония не видит: они вносятся руками на отдельный лист и в норму наборов не идут.')}</li>
+          {Object.keys(report.exceptDays).length > 0 && (
+            <li>
+              {t('Вне оценки в этом месяце:')}{' '}
+              {Object.entries(report.exceptDays).map(([iso, why]) => why ? `${dateFull(iso)} — ${why}` : dateFull(iso)).join('; ')}
+            </li>
+          )}
+        </ul>
+      </Section>
     </div>
   )
 }
 
-function WeekHead({ week, index }: { week: { key: string; days: string[] }; index: number }) {
+/** Тепловая карта по дням: наборы или минуты разговора против дневной нормы. */
+function Heat({ report, metric }: { report: HunterReport; metric: 'dials' | 'talk' }) {
+  const days = report.weekdays
+  const title = metric === 'dials' ? t('Наборы по дням') : t('Время разговора по дням')
+  const hint = metric === 'dials'
+    ? t('В клетке — наборы без сброса, под ними серым — те же наборы без сбоев связи. Цвет — против дневной нормы.')
+    : t('В клетке — чистые минуты разговора за день против дневной нормы.')
+
   return (
-    <>
-      {week.days.map((iso, di) => (
-        <th key={iso} className="text-center text-[10px]" style={{ padding: '6px 3px', minWidth: 30, color: 'var(--text2)', background: 'var(--surface2)', borderBottom: '1px solid var(--border)', borderLeft: di === 0 ? '2px solid var(--text2)' : undefined, opacity: isWeekend(iso) ? 0.5 : 1 }}>{iso.slice(8)}</th>
-      ))}
-      <th className="text-center text-[10px] uppercase tracking-wider" style={{ minWidth: 56, color: 'var(--text2)', borderLeft: '2px solid var(--accent)', background: 'color-mix(in srgb, var(--accent) 22%, var(--surface2))', borderBottom: '1px solid var(--border)' }}>{t('итог н{n}', { n: index + 1 })}</th>
-    </>
+    <Section title={title} hint={hint}>
+      <div className="rounded-2xl overflow-x-auto" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+        <table style={{ borderCollapse: 'collapse', width: '100%' }}>
+          <thead>
+            <tr>
+              <th className="px-3 py-2 text-left text-[10px] uppercase tracking-wider"
+                style={{ color: 'var(--text2)', background: 'var(--surface2)', borderBottom: '1px solid var(--border)',
+                  position: 'sticky', left: 0, zIndex: 2, minWidth: 132 }}>
+                {t('Хантер')}
+              </th>
+              {days.map(d => (
+                <th key={d} className="px-1 py-2 text-center text-[11px] font-medium"
+                  style={{ color: d === report.today ? 'var(--text)' : 'var(--text2)', background: 'var(--surface2)',
+                    borderBottom: '1px solid var(--border)', minWidth: 34 }}
+                  title={dateFull(d)}>
+                  {dayNum(d)}
+                  <span className="block text-[9px] font-normal" style={{ color: 'var(--text2)' }}>{weekdayShort(d)}</span>
+                </th>
+              ))}
+              <th className="px-3 py-2 text-right text-[10px] uppercase tracking-wider"
+                style={{ color: 'var(--text2)', background: 'var(--surface2)', borderBottom: '1px solid var(--border)', minWidth: 92 }}>
+                {t('Среднее')}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {report.hunters.map(h => {
+              const byDate = new Map(h.days.map(d => [d.date, d]))
+              const norm = metric === 'dials' ? h.norm.dials : h.norm.talkMin
+              const avg = metric === 'dials' ? h.officialAvg : h.talkAvgMin
+              const ok = metric === 'dials' ? h.officialOk : h.talkOk
+              return (
+                <tr key={h.name}>
+                  <td className="px-3 py-1.5 text-sm whitespace-nowrap"
+                    style={{ borderBottom: '1px solid var(--border)', background: 'var(--surface)', position: 'sticky', left: 0, zIndex: 1 }}>
+                    {h.short}
+                    <span className="block text-[10px]" style={{ color: 'var(--text2)' }}>
+                      {t('норма {norm}', { norm: n(norm) })}
+                    </span>
+                  </td>
+                  {days.map(d => (
+                    <HeatCell key={d} day={byDate.get(d)} date={d} norm={norm} metric={metric}
+                      today={report.today} firstDay={h.norm.firstDay}
+                      except={d in report.exceptDays ? report.exceptDays[d] || t('причина не указана') : undefined} />
+                  ))}
+                  <td className="px-3 py-1.5 text-right" style={{ borderBottom: '1px solid var(--border)' }}>
+                    <div style={{ ...mono, fontSize: 14 }}>{n1(avg)}</div>
+                    <div className="text-[10px]" style={{ ...mono, color: 'var(--text2)' }}>
+                      {t('{ok} из {all} дней', { ok: n(ok), all: n(h.evalDays) })}
+                    </div>
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+      <div className="flex gap-3 flex-wrap text-[11px] mt-1.5" style={{ color: 'var(--text2)' }}>
+        <span>{TONE_MARK.ok} <span style={{ color: TONE_COLOR.ok }}>{t('норма взята')}</span></span>
+        <span>{TONE_MARK.warn} <span style={{ color: TONE_COLOR.warn }}>{t('от 80 % нормы')}</span></span>
+        <span>{TONE_MARK.bad} <span style={{ color: TONE_COLOR.bad }}>{t('меньше 80 %')}</span></span>
+        <span>{t('штриховка — день вне оценки, пусто — ещё не было')}</span>
+      </div>
+    </Section>
   )
 }
 
-function WeekCells({ week, dayCell, totalCell }: {
-  week: { key: string; days: string[] }
-  bb: string
-  dayCell: (iso: string, di: number) => React.ReactNode
-  totalCell: () => React.ReactNode
+function HeatCell({ day, date, norm, metric, today, except, firstDay }: {
+  day: HunterDayStat | undefined
+  date: string
+  norm: number
+  metric: 'dials' | 'talk'
+  today: string
+  except: string | undefined
+  firstDay: string | null
 }) {
-  return <>{week.days.map((iso, di) => dayCell(iso, di))}{totalCell()}</>
-}
+  const border = { borderBottom: '1px solid var(--border)' } as const
+  const future = date > today
+  const notYet = !!firstDay && date < firstDay
 
-function PlanPanel({ hunters, plans, saving, days, onChange }: {
-  hunters: HunterReport['hunters']
-  plans: Record<string, HunterPlan>
-  saving: boolean
-  days: string[]
-  onChange: (name: string, key: keyof HunterPlan, value: number) => void
-}) {
-  const rowStyle = (count: number) => ({ display: 'grid', gridTemplateColumns: `96px repeat(${count}, 1fr)`, gap: 8, alignItems: 'center', marginBottom: 7 })
-  const field = (h: HunterReport['hunters'][0], f: { key: keyof HunterPlan; label: string }) => (
-    <input key={f.key} type="text" inputMode="decimal" aria-label={`${h.short}, ${tc('crm', f.label)}`}
-      defaultValue={String(plans[h.name]?.[f.key] ?? '').replace('.', DEC)}
-      onBlur={e => {
-        const v = parseFloat(e.target.value.replace(',', '.'))
-        if (Number.isFinite(v) && v > 0) onChange(h.name, f.key, v)
-        else e.target.value = String(plans[h.name]?.[f.key] ?? '').replace('.', DEC)
-      }}
-      style={{ font: 'inherit', fontFamily: 'var(--font-mono)', fontSize: 13, padding: '6px 8px', borderRadius: 8,
-        border: '1px solid var(--border)', background: 'var(--surface2)', color: 'var(--text)', width: '100%', outline: 'none' }} />
-  )
+  if (future || notYet) {
+    return <td className="px-1 py-1.5 text-center" style={{ ...border, color: 'var(--text2)', fontSize: 11 }}
+      title={notYet ? t('Ещё не работал') : t('День не наступил')}>·</td>
+  }
+
+  const value = day ? (metric === 'dials' ? day.official : day.talkMin) : 0
+  const pct = norm > 0 ? value / norm : 0
+  const tn = toneOf(pct)
+  const striped = !!except
+  const dim = date === today
+
+  const tip = [
+    dateFull(date),
+    except ? `${t('вне оценки')}: ${except}` : '',
+    day ? t('зачтено {official}, исходящих {out}, входящих принято {inAns}', { official: n(day.official), out: n(day.out), inAns: n(day.inAns) }) : '',
+    day ? t('сам сбросил {self}, сбоев связи {err}', { self: n(day.self), err: n(day.err) }) : '',
+    day ? t('разговоров {talks}, минут {min}', { talks: n(day.talks), min: n1(day.talkMin) }) : '',
+    date === today ? t('день идёт') : '',
+  ].filter(Boolean).join('\n')
 
   return (
-    <div className="rounded-2xl p-4 mb-4" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
-      <div className="flex items-center justify-between gap-2.5 flex-wrap mb-2.5">
-        <b className="text-sm" style={{ color: 'var(--text)' }}>{t('План на один рабочий день')}</b>
-        <span className="text-xs" style={{ color: 'var(--text2)' }}>
-          {saving ? t('Сохраняем…') : t('Меняется на ходу, сохраняется сразу для всех')}
-        </span>
-      </div>
-      <div style={{ ...rowStyle(PLAN_FIELDS.length), marginBottom: 6, alignItems: 'end' }}>
-        <span />{PLAN_FIELDS.map(f => <span key={f.key} className="text-[10px] uppercase tracking-wider" style={{ color: 'var(--text2)' }}>{tc('crm', f.label)}</span>)}
-      </div>
-      {hunters.map((h, hi) => (
-        <div key={h.name} style={rowStyle(PLAN_FIELDS.length)}>
-          <span className="flex items-center gap-2 text-sm whitespace-nowrap">
-            <i style={{ width: 9, height: 9, borderRadius: 5, background: COLORS[hi % 3] }} />{h.short}
-          </span>
-          {PLAN_FIELDS.map(f => field(h, f))}
-        </div>
-      ))}
-
-      <div style={{ margin: '14px 0 8px', paddingTop: 12, borderTop: '1px solid var(--border)' }}>
-        <b className="text-sm" style={{ color: 'var(--text)' }}>{t('Нормативы качества')}</b>{' '}
-        <span className="text-xs" style={{ color: 'var(--text2)' }}>{t('не зависят от доли ставки и не умножаются на дни')}</span>
-      </div>
-      <div style={{ ...rowStyle(NORM_FIELDS.length), marginBottom: 6, alignItems: 'end' }}>
-        <span />{NORM_FIELDS.map(f => <span key={f.key} className="text-[10px] uppercase tracking-wider" style={{ color: 'var(--text2)' }}>{tc('crm', f.label)}</span>)}
-      </div>
-      {hunters.map((h, hi) => (
-        <div key={h.name} style={rowStyle(NORM_FIELDS.length)}>
-          <span className="flex items-center gap-2 text-sm whitespace-nowrap">
-            <i style={{ width: 9, height: 9, borderRadius: 5, background: COLORS[hi % 3] }} />{h.short}
-          </span>
-          {NORM_FIELDS.map(f => field(h, f))}
-        </div>
-      ))}
-      <p className="text-xs" style={{ color: 'var(--text2)' }}>
-        {t('Рабочих дней в месяце: {days}. За месяц это {list} наборов.', { days: workDaysIn(days), list: hunters.map(h => `${h.short} — ${n((plans[h.name]?.calls ?? 0) * workDaysIn(days))}`).join(' · ') })}
-      </p>
-    </div>
+    <td className="px-1 py-1.5 text-center" title={tip}
+      style={{ ...border, ...mono, fontSize: 12,
+        color: striped ? 'var(--text2)' : TONE_COLOR[tn],
+        opacity: dim ? 0.75 : 1,
+        background: striped
+          ? 'repeating-linear-gradient(45deg, var(--surface2) 0 4px, transparent 4px 8px)'
+          : `color-mix(in srgb, ${TONE_COLOR[tn]} 12%, transparent)` }}>
+      {metric === 'dials' ? n(value) : n1(value)}
+      {metric === 'dials' && day && day.real !== day.official && (
+        <span className="block text-[9px]" style={{ color: 'var(--text2)' }}>{n(day.real)}</span>
+      )}
+    </td>
   )
 }

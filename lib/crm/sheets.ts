@@ -89,15 +89,22 @@ export async function deleteSheetRow(name: string, rowIndex: number): Promise<vo
 }
 
 /** Чтение из другой таблицы: звонки и прогресс хантеров живут отдельными файлами. */
-export async function sheetValuesFrom(spreadsheetId: string, name: string, range: string): Promise<(string | number | boolean)[][]> {
+export async function sheetValuesFrom(
+  spreadsheetId: string,
+  name: string,
+  range: string,
+  // как на листе: «9:00:00» и «12.11.2026» вместо 0.375 и 46003. Нужно там, где значение
+  // руками пишет человек в свободной форме — блок нормативов листа месяца
+  formatted = false,
+): Promise<(string | number | boolean)[][]> {
   // в демо листы звонков и прогресса лежат в той же памяти: имена листов не пересекаются
   if (isDemo()) return demoRead(name, range)
   const sheets = getClient()
   const res = await sheets.spreadsheets.values.get({
     spreadsheetId,
     range: `'${name}'!${range}`,
-    valueRenderOption: 'UNFORMATTED_VALUE',
-    dateTimeRenderOption: 'SERIAL_NUMBER',
+    valueRenderOption: formatted ? 'FORMATTED_VALUE' : 'UNFORMATTED_VALUE',
+    ...(formatted ? {} : { dateTimeRenderOption: 'SERIAL_NUMBER' as const }),
   })
   return (res.data.values ?? []) as (string | number | boolean)[][]
 }

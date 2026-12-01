@@ -8,6 +8,7 @@
 ## Среда
 - Локально: `npm run dev -- -p 3001` → **http://localhost:3001** (3000 занят другим проектом)
 - Supabase project ID: `zsmhyuvxldwedshjmvjg`
+- Скиллы `taskhub`, `taskhub-db` — в `.claude/skills` проекта (с 27.11.2026, в git не идут: `.git/info/exclude`); `taskhub-deploy`, `taskhub-qa`, `taskhub-bitrix` — глобальные, их берут сессии Globalos
 - Время задач — всегда **минуты** (integer) в БД. Конвертация: `lib/utils/time.ts`
 - `middleware.ts` → переименован в `proxy.ts` (экспортирует `proxy`, не `middleware`)
 - Маршрут без авторизации → обязательно в `publicRoutes` (`proxy.ts`), иначе редирект на `/login`. Восстановление пароля — в CLAUDE_REFERENCE.md

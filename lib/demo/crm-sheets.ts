@@ -188,22 +188,41 @@ function generate(): Map<string, Grid> {
   deals.sort(byTime)
   react.sort(byTime)
 
-  // звонки и балл за скрипт — по рабочим дням последних трёх месяцев
+  // Звонки телефонии и балл за скрипт — по рабочим дням последних трёх месяцев.
+  // Раскладка листа «Звонки» — боевая: тип, статус, дата, ·, номер, сотрудник, секунды, … , исход (L)
   const calls: Grid = []
   const progressRows: Grid = []
-  let callSeq = 1
+  const phone = () => `+7 70${int(0, 8)} ${int(100, 999)} ${int(1000, 9999)}`
+  const callRow = (t: number, type: string, status: string, who: string, sec: number, outcome: string): Cell[] => {
+    const row: Cell[] = Array(12).fill('')
+    row[0] = type; row[1] = status; row[2] = serial(t); row[4] = phone(); row[5] = who; row[6] = sec; row[11] = outcome
+    return row
+  }
   for (let day = callsStart; day <= todayStart; day += DAY) {
     const wd = dow(day)
     if (wd === 6) continue
+    if (wd === 5 && rnd() > 0.2) continue
     for (const h of HUNTERS) {
       if (rnd() < 0.04) continue // выходной или больничный
-      const n = Math.round(250 * h.share * between(0.8, 1.15) * (wd === 5 ? 0.5 : 1))
+      // норма наборов в день — 300: часть дней её перебивает, часть нет
+      const n = Math.round(385 * h.share * between(0.78, 1.14) * (wd === 5 ? 0.5 : 1))
       for (let i = 0; i < n; i++) {
         const t = at(day, 9, wd === 5 ? 14 : 19)
         if (t > now) continue
-        const talk = rnd() < 0.17
-        const sec = talk ? Math.round(20 + Math.pow(rnd(), 2) * 420) : 0
-        calls.push([`c${callSeq++}`, `+7 70${int(0, 8)} ${int(100, 999)} ${int(1000, 9999)}`, serial(t), 'исходящий', '', h.name, sec])
+        // исход решает, попадёт ли набор в зачёт: «Сбросил сам» вычитается целиком,
+        // «Ошибка связи» — только из счёта без сбоев связи
+        const r = rnd()
+        const outcome = r < 0.17 ? 'Разговор' : r < 0.26 ? 'Сбросил сам' : r < 0.30 ? 'Ошибка связи' : 'Нет ответа'
+        const sec = outcome === 'Разговор' ? Math.round(20 + Math.pow(rnd(), 2) * 420) : 0
+        calls.push(callRow(t, 'Исходящий', outcome === 'Разговор' ? 'Отвечен' : 'Не отвечен', h.name, sec, outcome))
+      }
+      // входящие: принятый входящий идёт в наборы, пропущенный — нет
+      for (let i = 0, k = int(1, 6); i < k; i++) {
+        const t = at(day, 9, 19)
+        if (t > now) continue
+        const answered = rnd() < 0.8
+        calls.push(callRow(t, 'Входящий', answered ? 'Отвечен' : 'Пропущен', h.name,
+          answered ? Math.round(30 + rnd() * 300) : 0, answered ? 'Разговор' : ''))
       }
       if (day < todayStart) {
         const row: Cell[] = Array(14).fill('')
@@ -212,7 +231,124 @@ function generate(): Map<string, Grid> {
       }
     }
   }
-  calls.sort(byTime)
+  calls.sort((x, y) => Number(x[2]) - Number(y[2]))
+
+  // ——— листы, из которых считается раздел хантеров ———
+  const MONTHS_RU = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
+                     'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь']
+  const d2 = (v: number) => String(v).padStart(2, '0')
+  const monthRu = (ms: number) => `${MONTHS_RU[new Date(ms).getUTCMonth()]} ${new Date(ms).getUTCFullYear()}`
+  const dm = (ms: number) => `${d2(new Date(ms).getUTCDate())}.${d2(new Date(ms).getUTCMonth() + 1)}`
+  const dmy = (ms: number) => `${dm(ms)}.${new Date(ms).getUTCFullYear()}`
+  const ymd = (ms: number) => `${new Date(ms).getUTCFullYear()}${d2(new Date(ms).getUTCMonth() + 1)}${d2(new Date(ms).getUTCDate())}`
+  const monthStart = (back: number) => Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - back, 1)
+  const monthEnd = (back: number) => Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - back + 1, 0)
+  const short = (full: string) => full.split(' ')[0]
+  const EXPERT_SHORT = [...EXPERTS.map(short), short(HUNTERS[2].name)]
+
+  // новенькая выходит в середине прошлого месяца: дни до выхода не оцениваются,
+  // а недельный план записей ей урезается
+  const firstDays: Record<string, number> = { [HUNTERS[2].name]: monthStart(1) + 11 * DAY }
+  // день вне оценки: сбой телефонии, когда все исходящие помечены как сброшенные самим
+  const outageDay = monthStart(1) + 22 * DAY
+
+  const monthSheets = new Map<string, Grid>()
+  for (let back = 2; back >= 0; back--) {
+    const first = monthStart(back)
+    const g: Grid = [['Звонки за месяц'], [],
+      ['НОРМАТИВЫ НА МЕСЯЦ', 'Звонков в день', 'Наборов в день', 'Разговор в день',
+       'Начало дня', 'Конец дня', 'Часов с работой', 'Наборов в час', 'Первый день']]
+    for (const h of HUNTERS) {
+      const half = h.share < 0.5   // совмещает с консультациями: наборов с него спрашивают меньше
+      const fd = firstDays[h.name]
+      g.push([h.name, half ? 60 : 350, half ? 50 : 300, half ? '0:20:00' : '1:00:00',
+        '9:00:00', '18:00:00', 8, 10, fd && fd >= first && fd <= monthEnd(back) ? dmy(fd) : ''])
+    }
+    g.push([])
+    g.push(['Дни вне оценки', back === 1 ? `${dmy(outageDay)} — telephony outage` : ''])
+    monthSheets.set(`${monthRu(first)}: Звонки`, g)
+  }
+
+  // Лист «Итоги» таблицы собеседований: колонка месяца, за ней его недели (пн–сб),
+  // строки «<Имя> · метрика» в секциях «Всего», «По экспертам», «По хантерам»
+  const itogiHead: Cell[] = ['']
+  const itogiRows = new Map<string, number[]>()
+  const cell = (section: string, who: string, metric: string, col: number, v: number) => {
+    const key = `${section}|${who}|${metric}`
+    const arr = itogiRows.get(key) ?? []
+    arr[col] = (arr[col] ?? 0) + v
+    itogiRows.set(key, arr)
+  }
+  for (let back = 2; back >= 0; back--) {
+    const first = monthStart(back)
+    const mcol = itogiHead.length
+    itogiHead.push(monthRu(first))
+    let week = 0
+    for (let monday = first - dow(first) * DAY; monday <= monthEnd(back); monday += 7 * DAY) {
+      const sat = monday + 5 * DAY
+      const wcol = itogiHead.length
+      itogiHead.push(`нед ${++week}: ${dm(monday)}–${dm(sat)}`)
+      // доля недели, которая уже прошла: у текущей недели план спрашивать рано
+      const passed = Math.max(0, Math.min(1, (todayStart - monday) / (5 * DAY)))
+      if (passed <= 0) continue
+      for (const h of HUNTERS) {
+        const fd = firstDays[h.name] ?? 0
+        if (fd && sat < fd) continue
+        const booked = Math.round(25 * h.share * passed * between(0.72, 1.16))
+        const held = Math.round(booked * between(0.6, 0.85))
+        const pre = Math.round(held * between(0.35, 0.7))
+        for (const [metric, v] of [['назначено', booked], ['проведено', held], ['предоплат', pre]] as [string, number][]) {
+          cell('По хантерам', short(h.name), metric, wcol, v)
+          cell('По хантерам', short(h.name), metric, mcol, v)
+          cell('Всего', 'Всего', metric, wcol, v)
+          cell('Всего', 'Всего', metric, mcol, v)
+        }
+      }
+      for (const e of EXPERT_SHORT) {
+        const booked = Math.round(int(9, 15) * passed)
+        const held = Math.round(booked * between(0.65, 0.9))
+        const pre = Math.round(held * between(0.35, 0.7))
+        for (const [metric, v] of [['назначено', booked], ['проведено', held], ['предоплат', pre]] as [string, number][]) {
+          cell('По экспертам', e, metric, wcol, v)
+          cell('По экспертам', e, metric, mcol, v)
+        }
+      }
+    }
+  }
+  const itogi: Grid = [['Итоги собеседований'], itogiHead]
+  for (const section of ['Всего', 'По экспертам', 'По хантерам']) {
+    itogi.push([section])
+    for (const [key, arr] of itogiRows) {
+      if (!key.startsWith(`${section}|`)) continue
+      const [, who, metric] = key.split('|')
+      const row: Cell[] = [`${who} · ${metric}`]
+      for (let c = 1; c < itogiHead.length; c++) row[c] = arr[c] ?? 0
+      itogi.push(row)
+    }
+  }
+
+  // Лист «⚙ Оплаты»: предоплаты по дню платежа. Недели по нему не сходятся с конверсией,
+  // поэтому в разделе эта цифра живёт только в подсказке клетки
+  const payRows: Grid = [['ID', 'День', 'Хантер', 'Эксперт', '', '', '', 'Детей']]
+  let paySeq = 5001
+  for (let day = monthStart(2); day <= todayStart; day += DAY) {
+    if (dow(day) > 4 || rnd() > 0.55) continue
+    for (let i = 0, k = int(1, 3); i < k; i++) {
+      payRows.push([`p${paySeq++}`, ymd(day), short(HUNTERS[int(0, HUNTERS.length - 1)].name),
+        EXPERT_SHORT[int(0, EXPERT_SHORT.length - 1)], '', '', '', 1])
+    }
+  }
+
+  // Звонки WhatsApp телефония не видит: лист заполняется руками, данные идут с четвёртой строки
+  const waRows: Grid = [['Звонки WhatsApp'], ['Заполняется вручную'],
+    ['Дата', 'Сотрудник', 'Клиент', 'Тема', 'Длительность', 'Комментарий']]
+  for (let day = monthStart(2); day <= todayStart; day += DAY) {
+    if (dow(day) > 4) continue
+    for (const h of HUNTERS) {
+      if (rnd() > 0.25) continue
+      waRows.push([serial(at(day, 10, 18)), h.name, phone(), 'consultation', `${int(3, 16)} мин`, ''])
+    }
+  }
 
   // расходы, курс и настройки делят один лист, как в настоящей таблице
   const spend: Grid = []
@@ -243,7 +379,20 @@ function generate(): Map<string, Grid> {
     ['monthPlans', JSON.stringify({ [month(-1)]: plan(120), [month(0)]: plan(130), [month(1)]: plan(140) })],
     ['', ''],
     ['hunters', JSON.stringify(HUNTERS)],
-    ['hunterPlans', '{}'],
+    ['', ''],
+    ['hunterSettings', JSON.stringify(Object.fromEntries(HUNTERS.map(h => {
+      const half = h.share < 0.5
+      return [h.name, {
+        pay: { base: 120000, perNormDay: 2000, perDial: 5, perBooked: 500, perHeld: 1000,
+               perPrepay: 4000, adjust: 0, note: '', dialSource: 'official' },
+        roles: half
+          ? { bookWeek: 10, bookDay: 2, conductDay: 4, salesWeek: 10, expertId: '' }
+          : { bookWeek: 25, bookDay: 0, conductDay: 0, salesWeek: 0, expertId: '' },
+      }]
+    })))],
+    ['hunterNotes', JSON.stringify({
+      [month(-1)]: 'Dial target was met on most weekdays; bookings fell short in the last week.',
+    })],
   ]
   const marketing: Grid = [['Дата', 'Источник', 'Потрачено, $', 'Показы', 'Клики', 'Лиды FB', '', 'Дата', 'Курс', '', settings[0][0], settings[0][1]]]
   for (let i = 0; i < Math.max(spend.length, rates.length, settings.length - 1); i++) {
@@ -267,7 +416,11 @@ function generate(): Map<string, Grid> {
       ['Полная оплата есть', 'WON'], ['Отказ', 'LOSE']]],
     ['МаркетингРасходы', marketing],
     ['Snapshots', [['Месяц', 'Когда', 'Кто', 'Данные']]],
-    ['Звонки', [['ID', 'Номер', 'Дата', 'Тип', '', 'Сотрудник', 'Секунд'], ...calls]],
+    ['Звонки', [['Тип', 'Статус', 'Дата', '', 'Номер', 'Сотрудник', 'Секунд', '', '', '', '', 'Исход'], ...calls]],
+    ['Звонки WhatsApp', waRows],
+    ['Итоги', itogi],
+    ['⚙ Оплаты', payRows],
+    ...monthSheets,
     ['Реакция на лиды', [['Дата', '', '', 'Ответственный', '', 'Минут до набора', '', '', '', '', '', '', '', 'Окно'], ...react]],
     ['По дням', [['Дата', 'Хантер', '', '', '', '', '', '', '', 'Балл'], ...progressRows]],
   ])

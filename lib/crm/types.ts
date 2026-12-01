@@ -95,31 +95,125 @@ export type MetricStatus = 'ok' | 'near' | 'behind' | null
 /** Хантер и его доля ставки: у совмещающего с собеседованиями она меньше единицы. */
 export type Hunter = { name: string; share: number }
 
-export type HunterDay = {
+/** День хантера: наборы и разговоры, посчитанные по сырым звонкам телефонии. */
+export type HunterDayStat = {
   date: string
-  calls: number        // наборов номера
-  talks: number        // из них состоявшихся разговоров
-  minutes: number
-  leads: number        // заявок закреплено
-  booked: number       // назначено собеседований
-  held: number         // из назначенных им — состоялось
-  reactWork: number | null   // медиана минут до первого набора в рабочее время
-  reactOff: number | null    // то же вне графика: смотрим, но не спрашиваем
-  score: number | null       // балл за скрипт, 0–5
+  out: number          // исходящих набрал
+  inAns: number        // входящих принял
+  self: number         // из исходящих бросил трубку сам до ответа
+  err: number          // из исходящих оборвалось связью
+  official: number     // наборы без сброса: out + inAns − self; по ним план и оплата
+  real: number         // то же без сбоев связи: out − self − err
+  talks: number        // состоявшихся разговоров
+  talks60: number      // из них дольше минуты
+  talkMin: number      // чистых минут разговора
+  evaluable: boolean   // будний, уже прошедший, не вне оценки и не раньше первого дня
+}
+
+/** Норматив хантера — читается из блока «НОРМАТИВЫ НА МЕСЯЦ» листа месяца. */
+export type HunterNorm = {
+  calls: number        // всех наборов в день
+  dials: number        // наборов без сброса в день
+  talkMin: number      // минут разговора в день
+  start: number        // начало дня, секунды от полуночи
+  end: number          // конец дня
+  hours: number        // часов с работой из девяти
+  perHour: number      // наборов в час — порог «час отработан»
+  firstDay: string | null   // первый рабочий день, если вышел в этом месяце
+}
+
+/** Неделя для плана записей на консультацию. */
+export type HunterWeek = {
+  label: string
+  from: string
+  to: string
+  fact: number
+  plan: number | null   // null — на этой неделе человек ещё не работал
+  done: boolean         // неделя закончилась, можно спрашивать за план
+  ndays: number         // рабочих дней недели, которые он работал
+  partial: boolean      // неделя входит в месяц не целиком
+}
+
+/** Чем задаётся оплата хантера. Значения живут в таблице, не в коде. */
+export type HunterPay = {
+  base: number          // оклад за месяц
+  perNormDay: number    // за день с выполненной нормой наборов
+  perDial: number       // за набор
+  perBooked: number     // за назначенную консультацию
+  perHeld: number       // за проведённую
+  perPrepay: number     // за предоплату
+  adjust: number        // премия или вычет руками
+  note: string          // за что правка
+  dialSource: 'official' | 'real'   // считать наборы с обрывами связи или без них
+}
+
+/** Планы, которых нет в листе месяца, и роль эксперта. */
+export type HunterRoles = {
+  bookWeek: number      // записей на консультацию в неделю
+  bookDay: number       // или дневной план записей (0 — не задан)
+  conductDay: number    // проведённых в день, для эксперта
+  salesWeek: number     // продаж в неделю, для эксперта
+  expertId: string      // id эксперта в таблице «Собеседования», если он же проводит
+}
+
+export type HunterSettings = { pay: HunterPay; roles: HunterRoles }
+
+/** Посчитанная оплата: каждая составляющая отдельно, чтобы было видно, из чего сумма. */
+export type HunterPayResult = {
+  base: number
+  normDays: number; normDaysSum: number
+  dials: number; dialsSum: number
+  booked: number; bookedSum: number
+  held: number; heldSum: number
+  prepay: number; prepaySum: number
+  adjust: number
+  total: number
+}
+
+export type HunterCard = {
+  name: string
+  short: string
+  share: number
+  norm: HunterNorm
+  days: HunterDayStat[]
+  evalDays: number          // дней, за которые спрашиваем
+  officialAvg: number; realAvg: number; talkAvgMin: number
+  officialOk: number; realOk: number; talkOk: number    // дней с выполненной нормой
+  officialTotal: number; realTotal: number; talkTotalMin: number
+  talksTotal: number; talks60Total: number
+  weekendDays: number       // выходных, в которые звонил
+  groups: { talk: number; self: number; err: number; miss: number }   // из чего состоят исходящие
+  errNums: number; errTop: number; errGapSec: number | null           // похоже ли на автодозвон
+  wa: { count: number; minutes: number }                              // звонки WhatsApp, вносятся руками
+  weeks: HunterWeek[]
+  bookFact: number; bookPlan: number; bookMonth: number
+  held: number; prepay: number
+  expertName: string | null   // он же проводит консультации — есть в секции «По экспертам»
+  pay: HunterPayResult
+}
+
+/** Эксперт, который проводит консультации: для сравнения с хантером-экспертом. */
+export type ExpertCard = {
+  name: string
+  isHunter: boolean
+  month: { booked: number; held: number; prepay: number; paid: number }
+  weeks: { label: string; from: string; to: string; done: boolean; booked: number; held: number; prepay: number; paid: number }[]
 }
 
 export type HunterReport = {
   monthKey: string
-  days: string[]
-  weeks: string[][]
+  monthLabel: string
   computedAt: string
-  hunters: { name: string; short: string; share: number; days: HunterDay[] }[]
-}
-
-/** План хантера: дневные нормы и нормативы качества. */
-export type HunterPlan = {
-  leads: number; calls: number; talks: number; minutes: number; booked: number
-  dozvon: number; conv1: number; conv2: number; reactWork: number; score: number
+  today: string
+  days: string[]
+  weekdays: string[]
+  exceptDays: Record<string, string>     // дни вне оценки и почему
+  normsFrom: string | null               // лист, из которого взяты нормативы
+  hunters: HunterCard[]
+  experts: ExpertCard[]
+  settings: Record<string, HunterSettings>
+  note: string                           // блок «Главное» — пишется руками в разделе
+  frozen?: boolean                       // месяц закрыт снимком: сырые звонки уже в архиве
 }
 
 export type HunterStat = {

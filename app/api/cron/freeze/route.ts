@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { isDemoReadOnly } from '@/lib/demo/read-only'
 import { computeDashboardData } from '@/lib/crm/compute'
 import { readSnapshot, writeSnapshot } from '@/lib/crm/snapshots'
+import { freezeHunterMonth } from '@/lib/crm/hunters'
 
 export const maxDuration = 60
 
@@ -30,10 +31,14 @@ export async function GET(req: NextRequest) {
   const now = new Date()
   const target = searchParams.get('month') ?? previousMonth(now)
 
+  // Статистика хантеров фиксируется отдельным снимком: её считают сырые звонки
+  // телефонии, а они уезжают в архивную таблицу тем же 4-м числом
+  const hunters = await freezeHunterMonth(target).catch(e => ({ status: 'error', message: String(e?.message ?? e) }))
+
   try {
     const existing = await readSnapshot(target)
     if (existing) {
-      return NextResponse.json({ month: target, status: 'already-frozen' })
+      return NextResponse.json({ month: target, status: 'already-frozen', hunters })
     }
 
     const data = await computeDashboardData(target)
@@ -41,7 +46,7 @@ export async function GET(req: NextRequest) {
 
     // Пустой месяц замораживать нечем: строки уже уехали в архив или их не было
     if (leads === 0) {
-      return NextResponse.json({ month: target, status: 'no-data', leads: 0 }, { status: 409 })
+      return NextResponse.json({ month: target, status: 'no-data', leads: 0, hunters }, { status: 409 })
     }
 
     await writeSnapshot(target, data)
@@ -51,11 +56,12 @@ export async function GET(req: NextRequest) {
       leads,
       sales: data.marketing.summary.totalSales,
       revenue: data.marketing.summary.totalRevenue,
+      hunters,
     })
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e)
     console.error('[cron/freeze]', message)
-    return NextResponse.json({ month: target, status: 'error', message }, { status: 500 })
+    return NextResponse.json({ month: target, status: 'error', message, hunters }, { status: 500 })
   }
 }
 
