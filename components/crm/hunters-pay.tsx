@@ -43,6 +43,7 @@ const PAY_FIELDS: { key: keyof HunterPay; label: string; hint: string }[] = [
 const ROLE_FIELDS: { key: keyof HunterRoles; label: string; hint: string }[] = [
   { key: 'bookWeek', label: 'Записей в неделю', hint: 'недельный план записей' },
   { key: 'bookDay', label: 'или в день', hint: 'если план дневной — 0, когда не задан' },
+  { key: 'heldWeek', label: 'Проведённых в неделю', hint: 'его записи, дошедшие до консультации; 0 — план не задан' },
   { key: 'conductDay', label: 'Проведённых в день', hint: 'если сам проводит консультации' },
   { key: 'salesWeek', label: 'Продаж в неделю', hint: 'если сам проводит консультации' },
 ]

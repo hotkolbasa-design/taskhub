@@ -51,6 +51,10 @@ const median = (a: number[]): number | null => {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2
 }
 
+/** Недельный план на неделю, которую человек отработал не целиком: пропорционально будним дням. */
+// план недели целый: в отчёте записи и проведённые — только целые, «2 / 2 · 111 %» от плана 1,8 сбивает
+const weekPlan = (perWeek: number, ndays: number) => Math.round(perWeek * ndays / 5)
+
 function monthDays(monthKey: string): string[] {
   const [y, m] = monthKey.split('-').map(Number)
   const last = new Date(Date.UTC(y, m, 0)).getUTCDate()
@@ -340,10 +344,12 @@ export async function computeHunters(monthKey: string): Promise<HunterReport> {
       return {
         label: w.label, from: w.from, to: w.to,
         fact: itogi.value('По хантерам', short, 'назначено', i),
-        plan: worked.length ? Math.round(perWeek * worked.length / 5 * 10) / 10 : null,
+        plan: worked.length ? weekPlan(perWeek, worked.length) : null,
         done: w.to < today,
         ndays: worked.length,
         partial: inMonth.length < 5,
+        held: itogi.value('По хантерам', short, 'проведено', i),
+        heldPlan: worked.length && roles?.heldWeek ? weekPlan(roles.heldWeek, worked.length) : null,
       }
     })
 
@@ -464,13 +470,24 @@ export async function freezeHunterMonth(monthKey: string, force = false): Promis
 async function withLiveSettings(report: HunterReport): Promise<HunterReport> {
   const [settings, notes, roster] = await Promise.all([getHunterSettings(), getHunterNotes(), getHunters()])
   const inRoster = new Set(roster.map(h => h.name))
+  // Снимки, снятые до появления проведённых по неделям, этих чисел не содержат. «Итоги»
+  // собеседований не архивируются, поэтому недостающее берётся оттуда, а снимок не трогается
+  const needHeld = report.hunters.some(h => h.weeks.some(w => w.held === undefined))
+  const itogi = needHeld ? await readItogi(report.monthKey) : null
   const hunters = report.hunters.map(h => {
     const live = settings[h.name]
-    if (!live) return h
+    const filled = h.weeks.map(w => {
+      if (w.held !== undefined || !itogi) return w
+      const i = itogi.weeks.findIndex(x => x.from === w.from)
+      return { ...w, held: i < 0 ? 0 : itogi.value('По хантерам', h.short, 'проведено', i) }
+    })
+    if (!live) return { ...h, weeks: filled }
     const perWeek = live.roles.bookDay ? live.roles.bookDay * 5 : live.roles.bookWeek
     // ndays — рабочие дни недели, которые человек отработал: они из снимка и не меняются
-    const weeks: HunterWeek[] = h.weeks.map(w => ({
-      ...w, plan: w.plan === null ? null : Math.round(perWeek * w.ndays / 5 * 10) / 10,
+    const weeks: HunterWeek[] = filled.map(w => ({
+      ...w,
+      plan: w.plan === null ? null : weekPlan(perWeek, w.ndays),
+      heldPlan: w.plan === null || !live.roles.heldWeek ? null : weekPlan(live.roles.heldWeek, w.ndays),
     }))
     const card = {
       ...h, weeks,

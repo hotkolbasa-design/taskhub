@@ -7,7 +7,7 @@ export const DEFAULT_PAY: HunterPay = {
   adjust: 0, note: '', dialSource: 'official',
 }
 
-export const DEFAULT_ROLES: HunterRoles = { bookWeek: 25, bookDay: 0, conductDay: 0, salesWeek: 0, expertId: '' }
+export const DEFAULT_ROLES: HunterRoles = { bookWeek: 25, bookDay: 0, conductDay: 0, salesWeek: 0, heldWeek: 0, expertId: '' }
 
 type PayBase = Pick<HunterCard,
   'officialTotal' | 'realTotal' | 'officialOk' | 'realOk' | 'bookMonth' | 'held' | 'prepay'>

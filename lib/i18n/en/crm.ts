@@ -608,6 +608,80 @@ export const crm: Record<string, string> = {
   'Пересобрать не из чего: звонки этого месяца уже в архиве. Прежний снимок остался как был.':
     'Nothing to rebuild from: this month\u2019s calls are already archived. The previous snapshot is untouched.',
   'Снимок не сохранён.': 'The snapshot was not saved.',
+
+  // хантеры: карточки, недели, состав наборов, тепловые таблицы (доработка 01.12.2026)
+  'hunters|за месяц': 'for the month',
+  'дошли до консультации {held} из {booked} — {pct}': '{held} of {booked} made it to the consultation — {pct}',
+  'Разговора в будний день': 'Talk time per weekday',
+  'Записей на консультацию в будний день': 'Consultations booked per weekday',
+  'Записей на консультацию · закрытые недели': 'Consultations booked · closed weeks',
+  'Пришли на консультацию · закрытые недели': 'Showed up for the consultation · closed weeks',
+  'Плюс {calls} по WhatsApp, разговор {time}.': 'Plus {calls} over WhatsApp, talk time {time}.',
+  'Источник — «Итоги» таблицы собеседований, раздел «По хантерам», неделя считается по дате собеседования. В клетке — записи против недельного плана и сколько из них пришли на консультацию; доходимость — пришедшие от записанных. Неполная неделя новенького урезает и план.':
+    'Source: the “Totals” sheet of the interview table, “By hunter” section; a week is counted by the interview date. Each cell shows bookings against the weekly target and how many of them showed up; show rate is showed up out of booked. A newcomer’s partial week cuts the target too.',
+  'Пришли': 'Showed up',
+  'Предоплат': 'Deposits',
+  'план {plan} в день': 'target {plan} a day',
+  'план {plan} в неделю': 'target {plan} a week',
+  'пришли — {plan} в неделю': 'showed up — {plan} a week',
+  'доходимость {pct}': 'show rate {pct}',
+  'Исходящие за месяц по исходу. Высокая доля «сбоя связи» значит, что план набран повторными наборами, которые не дошли до клиента. «Сбросил сам» вычитается из наборов целиком, как в зарплате.':
+    'Outgoing calls for the month by outcome. A high share of “line failure” means the target was hit with repeat dials that never reached the client. “Hung up themselves” is deducted from dials entirely, as in pay.',
+  '{part} из {total}': '{part} of {total}',
+  'дольше минуты {long}': 'over a minute: {long}',
+  'сбой связи': 'line failure',
+  '{err} {dials} со сбоем связи на {nums} {numbers}, до {top} {topDials} на один номер':
+    '{err} {dials} with a line failure across {nums} {numbers}, up to {top} {topDials} per number',
+  'между ними в среднем {sec} с': '{sec} s between them on average',
+  'В зачёт плана они идут: зачтено {official}, без сбоев связи {real}.': 'They count toward the target: counted {official}, without line failures {real}.',
+  'В эту неделю ещё не работал(а)': 'Had not started yet this week',
+  'до выхода': 'before start',
+  'записано {fact} за неделю': '{fact} booked this week',
+  'план пришедших {plan}': 'show-up target {plan}',
+  'неделя идёт': 'week in progress',
+  'в день': 'a day',
+  'пришли': 'showed up',
+  'Наборы без сброса за день против дневной нормы.': 'Dials without hang-ups per day against the daily target.',
+  'Чистое время разговора за день, часы:минуты, против дневной нормы.': 'Net talk time per day, hours:minutes, against the daily target.',
+  'норма взята {ok} {days} из {all}': 'target met {ok} {days} of {all}',
+  'сверху — зачтено в план и зарплату, снизу — то же без сбоев связи': 'top — counted toward the target and pay, bottom — the same without line failures',
+  'разговоров {talks}, разговор {time}': '{talks} conversations, talk time {time}',
+  'Проведённых в неделю': 'Held per week',
+  'его записи, дошедшие до консультации; 0 — план не задан': 'their bookings that made it to the consultation; 0 — no target set',
+
+  // хантер, который сам проводит собеседования
+  '{v} в день': '{v} a day',
+  '{pp} {word} с {held} проведённых': '{pp} {word} from {held} held',
+  '{pp} из {held}': '{pp} of {held}',
+  '{name} — хантер и эксперт': '{name} — hunter and expert',
+  '{name} — эксперт': '{name} — expert',
+  'Звонит как хантер и проводит собеседования.': 'Calls as a hunter and runs interviews.',
+  'План на будний день: {list}.': 'Weekday target: {list}.',
+  '{time} разговора': '{time} of talk time',
+  '{v} назначенных': '{v} booked',
+  '{v} проведённых': '{v} held',
+  'Продаж — {v} в неделю.': '{v} sales a week.',
+  'Планы эксперта задаются в «Условиях оплаты» (записей в день, проведённых в день, продаж в неделю); пока какого-то нет, его клетки не окрашены.':
+    'Expert targets are set under “Pay terms” (bookings a day, held a day, sales a week); while one is missing, its cells stay uncoloured.',
+  'план {plan}': 'target {plan}',
+  'плана нет': 'no target',
+  'Назначено в день': 'Booked per day',
+  'за месяц {booked}; своих записей как хантер — {own}': '{booked} for the month; own bookings as a hunter — {own}',
+  'за месяц {held}': '{held} for the month',
+  'Продажи в неделю': 'Sales per week',
+  'предоплат за закрытые недели ({weeks}) — {sales}': 'deposits over the closed weeks ({weeks}) — {sales}',
+  'для {sales} продаж в неделю нужно {pct}': '{sales} sales a week need {pct}',
+  'Собеседования по неделям — {names}': 'Interviews by week — {names}',
+  'Неделя': 'Week',
+  'Назначено': 'Booked',
+  'Проведено': 'Held',
+  'Конверсия': 'Conversion',
+  'в продажу': 'to a sale',
+  '{name}, неделя {week}: предоплат с собеседований недели — {pp}; по дню оплаты («⚙ Оплаты») — {paid}':
+    '{name}, week {week}: deposits from this week’s interviews — {pp}; by payment date (“⚙ Payments”) — {paid}',
+  'по дню оплаты («⚙ Оплаты») — {paid}': 'by payment date (“⚙ Payments”) — {paid}',
+  'Назначено и проведено — по дате собеседования (пн–сб), «в день» — на будний день. Продажи — предоплаты с собеседований этой недели: оплата, пришедшая позже, идёт в неделю собеседования, поэтому последние недели ещё могут дорасти. Конверсия — эти продажи, делённые на проведённые. По дню оплаты («⚙ Оплаты») — при наведении на клетку. У экспертов, для которых в отчёте нет плана, клетки не окрашены.':
+    'Booked and held go by interview date (Mon–Sat); “a day” means per weekday. Sales are deposits from that week’s interviews: a payment that comes later goes to the interview week, so the last weeks can still grow. Conversion is those sales divided by interviews held. The payment-date figure shows on hover. Experts with no target in the report have uncoloured cells.',
 }
 
 export const crmPlurals: Record<string, [string, string]> = {
@@ -618,4 +692,7 @@ export const crmPlurals: Record<string, [string, string]> = {
   'crm|набор': ['dial', 'dials'],
   'crm|день с нормой': ['day on target', 'days on target'],
   'crm|день': ['day', 'days'],
+  'crm|номер': ['number', 'numbers'],
+  'crm|набора': ['dial', 'dials'],
+  'crm|предоплата': ['deposit', 'deposits'],
 }

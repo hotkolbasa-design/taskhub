@@ -386,8 +386,8 @@ function generate(): Map<string, Grid> {
         pay: { base: 120000, perNormDay: 2000, perDial: 5, perBooked: 500, perHeld: 1000,
                perPrepay: 4000, adjust: 0, note: '', dialSource: 'official' },
         roles: half
-          ? { bookWeek: 10, bookDay: 2, conductDay: 4, salesWeek: 10, expertId: '' }
-          : { bookWeek: 25, bookDay: 0, conductDay: 0, salesWeek: 0, expertId: '' },
+          ? { bookWeek: 10, bookDay: 2, conductDay: 4, salesWeek: 10, heldWeek: 0, expertId: '' }
+          : { bookWeek: 25, bookDay: 0, conductDay: 0, salesWeek: 0, heldWeek: 18, expertId: '' },
       }]
     })))],
     ['hunterNotes', JSON.stringify({

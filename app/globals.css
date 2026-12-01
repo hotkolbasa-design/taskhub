@@ -12,6 +12,11 @@
   --yellow: #C98A00;
   --border: #E2DFF5;
   --hover: #F0EEF9;
+  /* исходы наборов в разделе «Хантеры» — палитра макета отчёта */
+  --seg-talk: #2A78D6;
+  --seg-miss: #EB6834;
+  --seg-self: #1BAF7A;
+  --seg-err: #EDA100;
 }
 
 @theme inline {

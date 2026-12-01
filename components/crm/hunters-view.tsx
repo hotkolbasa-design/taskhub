@@ -1,13 +1,13 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Hunter, HunterDayStat, HunterPay, HunterReport, HunterRoles, HunterSettings } from '@/lib/crm/types'
+import type { Hunter, HunterCard, HunterDayStat, HunterPay, HunterReport, HunterRoles, HunterSettings, HunterWeek } from '@/lib/crm/types'
 import { DEFAULT_PAY, DEFAULT_ROLES } from '@/lib/crm/hunter-pay'
 import { HunterPayBlock } from './hunters-pay'
 import { HunterExpertBlock } from './hunters-expert'
 import { HunterRosterBlock, HunterRosterNotice } from './hunters-roster'
-import { Bar, Metric, Section, TONE_COLOR, TONE_MARK, mono, n, n1, pctText, toneOf } from './hunters-ui'
-import { INTL_LOCALE, t } from '@/lib/i18n'
+import { Bar, FactPlan, Metric, Section, TONE_COLOR, TONE_MARK, hm, mono, n, n1, pctText, toneOf } from './hunters-ui'
+import { INTL_LOCALE, plural, t, tc } from '@/lib/i18n'
 
 const dayNum = (iso: string) => String(Number(iso.slice(8, 10)))
 const weekdayShort = (iso: string) =>
@@ -15,18 +15,27 @@ const weekdayShort = (iso: string) =>
 const dateFull = (iso: string) =>
   new Date(`${iso}T00:00:00Z`).toLocaleDateString(INTL_LOCALE, { day: 'numeric', month: 'long', timeZone: 'UTC' })
 
-const hours = (min: number) => {
-  const h = Math.floor(min / 60)
-  const m = Math.round(min % 60)
-  return h ? `${n(h)} ${t('ч')} ${n(m)} ${t('мин')}` : `${n(m)} ${t('мин')}`
-}
-
 const SEG: { key: 'talk' | 'miss' | 'self' | 'err'; label: string; color: string }[] = [
-  { key: 'talk', label: 'Разговор', color: 'var(--green)' },
-  { key: 'miss', label: 'Не дозвонились', color: 'var(--surface2)' },
-  { key: 'self', label: 'Сбросил сам', color: 'var(--yellow)' },
-  { key: 'err', label: 'Сбой связи', color: 'var(--red)' },
+  { key: 'talk', label: 'Разговор', color: 'var(--seg-talk)' },
+  { key: 'miss', label: 'Не дозвонились', color: 'var(--seg-miss)' },
+  { key: 'self', label: 'Сбросил сам', color: 'var(--seg-self)' },
+  { key: 'err', label: 'Сбой связи', color: 'var(--seg-err)' },
 ]
+
+const monthWord = () => tc('hunters', 'за месяц')
+
+/** План записей за месяц: дневной план × оценённые дни или сумма планов закрытых недель. */
+const bookMonthPlan = (h: HunterCard, roles: HunterRoles) =>
+  roles.bookDay > 0 ? roles.bookDay * h.evalDays : h.bookPlan
+
+/** Проведённые из записей хантера за закрытые недели — с планом, если он задан. */
+function heldClosed(h: HunterCard) {
+  const closed = h.weeks.filter(w => w.done && w.plan !== null)
+  return {
+    fact: closed.reduce((s, w) => s + (w.held ?? 0), 0),
+    plan: closed.reduce((s, w) => s + (w.heldPlan ?? 0), 0),
+  }
+}
 
 export function HuntersView({ monthKey }: { monthKey: string }) {
   const [report, setReport] = useState<HunterReport | null>(null)
@@ -198,8 +207,11 @@ export function HuntersView({ monthKey }: { monthKey: string }) {
           {report.hunters.map(h => {
             const roles = settings[h.name]?.roles ?? DEFAULT_ROLES
             const bookDay = roles.bookDay > 0
-            const bookFact = bookDay ? h.bookMonth / (h.evalDays || 1) : h.bookFact
-            const bookPlan = bookDay ? roles.bookDay : h.bookPlan
+            const idle = h.evalDays === 0
+            const held = heldClosed(h)
+            const reach = h.bookMonth > 0
+              ? t('дошли до консультации {held} из {booked} — {pct}', { held: n(h.held), booked: n(h.bookMonth), pct: pctText(h.held / h.bookMonth) })
+              : undefined
             return (
               <div key={h.name} className="rounded-2xl p-4" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
                 <div className="flex items-baseline justify-between gap-2">
@@ -226,23 +238,31 @@ export function HuntersView({ monthKey }: { monthKey: string }) {
                   )}
                 </div>
 
-                <Metric label={t('Наборов в будний день')} fact={h.officialAvg} plan={h.norm.dials}
-                  idle={h.evalDays === 0} hint={t('за месяц {total}', { total: n(h.officialTotal) })} />
-                <Metric label={t('Разговора в будний день, мин')} fact={h.talkAvgMin} plan={h.norm.talkMin}
-                  idle={h.evalDays === 0} hint={t('за месяц {total}', { total: hours(h.talkTotalMin) })} />
-                <Metric label={bookDay ? t('Записей в будний день') : t('Записей за закрытые недели')}
-                  fact={bookFact} plan={bookPlan}
-                  hint={t('за месяц {total}', { total: n(h.bookMonth) })} />
+                <Metric label={t('Наборов в будний день')} fact={h.officialAvg} plan={h.norm.dials} idle={idle}
+                  month={{ fact: h.officialTotal, plan: h.norm.dials * h.evalDays, label: monthWord() }} />
+                <Metric label={t('Разговора в будний день')} fact={h.talkAvgMin} plan={h.norm.talkMin} format={hm} idle={idle}
+                  month={{ fact: h.talkTotalMin, plan: h.norm.talkMin * h.evalDays, label: monthWord() }} />
+                {bookDay
+                  ? <Metric label={t('Записей на консультацию в будний день')} fact={idle ? 0 : h.bookMonth / h.evalDays}
+                      plan={roles.bookDay} idle={idle} note={reach}
+                      month={{ fact: h.bookMonth, plan: bookMonthPlan(h, roles), label: monthWord() }} />
+                  : <Metric label={t('Записей на консультацию · закрытые недели')} fact={h.bookFact} plan={h.bookPlan}
+                      note={held.plan > 0 ? undefined : reach}
+                      month={{ fact: h.bookMonth, plan: bookMonthPlan(h, roles), label: monthWord() }} />}
+                {held.plan > 0 && (
+                  <Metric label={t('Пришли на консультацию · закрытые недели')} fact={held.fact} plan={held.plan} note={reach}
+                    month={{ fact: h.held, plan: held.plan, label: monthWord() }} />
+                )}
 
                 <div className="text-[11px] mt-3 pt-2.5" style={{ borderTop: '1px solid var(--border)', color: 'var(--text2)' }}>
-                  {h.evalDays === 0
+                  {idle
                     ? t('Спрашивать пока не с чего: прошедших будних дней в месяце нет.')
                     : <>
                         {t('Норма наборов — {a} из {b}, разговора — {c} из {b}.', { a: n(h.officialOk), b: n(h.evalDays), c: n(h.talkOk) })}
                         {' '}
-                        {t('Без сбоев связи: {real} в день.', { real: n1(h.realAvg) })}
+                        {t('Без сбоев связи: {real} в день.', { real: n(h.realAvg) })}
                       </>}
-                  {h.wa.count > 0 && ` ${t('Плюс {calls} по WhatsApp, {min} мин.', { calls: n(h.wa.count), min: n(h.wa.minutes) })}`}
+                  {h.wa.count > 0 && ` ${t('Плюс {calls} по WhatsApp, разговор {time}.', { calls: n(h.wa.count), time: hm(h.wa.minutes) })}`}
                 </div>
               </div>
             )
@@ -255,9 +275,9 @@ export function HuntersView({ monthKey }: { monthKey: string }) {
 
       {/* Записи на консультацию: спрашиваются неделями, а не днями */}
       <Section title={t('Записи на консультацию по неделям')}
-        hint={t('Источник — «Итоги» таблицы собеседований, раздел «По хантерам», неделя считается по дате собеседования. Неполная неделя новенького урезает и план.')}>
+        hint={t('Источник — «Итоги» таблицы собеседований, раздел «По хантерам», неделя считается по дате собеседования. В клетке — записи против недельного плана и сколько из них пришли на консультацию; доходимость — пришедшие от записанных. Неполная неделя новенького урезает и план.')}>
         <div className="rounded-2xl overflow-x-auto" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
-          <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: 560 }}>
+          <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: 720 }}>
             <thead>
               <tr>
                 <th className="px-3 py-2.5 text-left text-[10px] uppercase tracking-wider"
@@ -272,38 +292,52 @@ export function HuntersView({ monthKey }: { monthKey: string }) {
                     {w.partial && w.done && <span className="block text-[10px] font-normal" style={{ color: 'var(--text2)' }}>{t('неполная')}</span>}
                   </th>
                 ))}
-                <th className="px-3 py-2.5 text-right text-[11px] font-semibold"
-                  style={{ color: 'var(--text)', background: 'var(--surface2)', borderBottom: '1px solid var(--border)' }}>
-                  {t('За месяц')}
-                </th>
+                {[t('За месяц'), t('Пришли'), t('Предоплат')].map(label => (
+                  <th key={label} className="px-3 py-2.5 text-right text-[11px] font-semibold whitespace-nowrap"
+                    style={{ color: 'var(--text)', background: 'var(--surface2)', borderBottom: '1px solid var(--border)' }}>
+                    {label}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody>
-              {report.hunters.map(h => (
-                <tr key={h.name}>
-                  <td className="px-3 py-2 text-sm whitespace-nowrap" style={{ borderBottom: '1px solid var(--border)' }}>{h.short}</td>
-                  {h.weeks.map(w => {
-                    const pct = w.plan ? w.fact / w.plan : 0
-                    const tn = toneOf(pct)
-                    return (
-                      <td key={w.from} className="px-3 py-2 text-right" style={{ borderBottom: '1px solid var(--border)', minWidth: 96 }}
-                        title={w.plan === null ? t('В эту неделю он ещё не работал') : t('{ndays} рабочих дней в месяце', { ndays: n(w.ndays) })}>
-                        <div style={{ ...mono, fontSize: 14, color: w.plan && w.done ? TONE_COLOR[tn] : 'var(--text)' }}>
-                          {n(w.fact)}
-                          {w.plan !== null && <span className="text-[11px]" style={{ color: 'var(--text2)' }}> / {n1(w.plan)}</span>}
-                        </div>
-                        {w.plan !== null && w.done && <Bar pct={pct} tone={tn} />}
-                      </td>
-                    )
-                  })}
-                  <td className="px-3 py-2 text-right" style={{ borderBottom: '1px solid var(--border)' }}>
-                    <div style={{ ...mono, fontSize: 14 }}>{n(h.bookMonth)}</div>
-                    <div className="text-[11px]" style={{ ...mono, color: 'var(--text2)' }}>
-                      {t('пришли {held}', { held: n(h.held) })} · {t('предоплат {prepay}', { prepay: n(h.prepay) })}
-                    </div>
-                  </td>
-                </tr>
-              ))}
+              {report.hunters.map(h => {
+                const roles = settings[h.name]?.roles ?? DEFAULT_ROLES
+                const held = heldClosed(h)
+                const cell = { borderBottom: '1px solid var(--border)' } as const
+                return (
+                  <tr key={h.name}>
+                    <td className="px-3 py-2 text-sm whitespace-nowrap" style={cell}>
+                      {h.short}
+                      <span className="block text-[10px]" style={{ color: 'var(--text2)' }}>
+                        {roles.bookDay > 0
+                          ? t('план {plan} в день', { plan: n(roles.bookDay) })
+                          : t('план {plan} в неделю', { plan: n(roles.bookWeek) })}
+                      </span>
+                      {roles.heldWeek > 0 && (
+                        <span className="block text-[10px]" style={{ color: 'var(--text2)' }}>
+                          {t('пришли — {plan} в неделю', { plan: n(roles.heldWeek) })}
+                        </span>
+                      )}
+                    </td>
+                    {h.weeks.map(w => <WeekCell key={w.from} w={w} bookDay={roles.bookDay} />)}
+                    <td className="px-3 py-2 text-right whitespace-nowrap" style={cell}>
+                      <FactPlan fact={h.bookMonth} plan={bookMonthPlan(h, roles)} size={13} />
+                    </td>
+                    <td className="px-3 py-2 text-right whitespace-nowrap" style={cell}>
+                      {held.plan > 0
+                        ? <FactPlan fact={h.held} plan={held.plan} size={13} />
+                        : <span style={{ ...mono, fontSize: 13 }}>{n(h.held)}</span>}
+                      {h.bookMonth > 0 && (
+                        <span className="block text-[11px]" style={{ ...mono, color: 'var(--text2)' }}>
+                          {t('доходимость {pct}', { pct: pctText(h.held / h.bookMonth) })}
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-right" style={{ ...cell, ...mono, fontSize: 13 }}>{n(h.prepay)}</td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>
@@ -311,49 +345,60 @@ export function HuntersView({ monthKey }: { monthKey: string }) {
 
       {/* Состав наборов: один и тот же набор может быть разговором, недозвоном или обрывом связи */}
       <Section title={t('Из чего состоят наборы')}
-        hint={t('Доли считаются от исходящих. «Сбросил сам» вычитается из наборов целиком, как в зарплате, хотя часть таких сбросов — обрыв связи на стороне телефонии.')}>
-        <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(268px, 1fr))' }}>
+        hint={t('Исходящие за месяц по исходу. Высокая доля «сбоя связи» значит, что план набран повторными наборами, которые не дошли до клиента. «Сбросил сам» вычитается из наборов целиком, как в зарплате.')}>
+        <div className="rounded-2xl px-4 py-3" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+          <div className="flex flex-wrap gap-x-3.5 gap-y-1 text-xs mb-1" style={{ color: 'var(--text2)' }}>
+            {SEG.map(g => (
+              <span key={g.key} className="flex items-center gap-1.5">
+                <span style={{ width: 10, height: 10, borderRadius: 2, background: g.color }} />{t(g.label)}
+              </span>
+            ))}
+          </div>
           {report.hunters.map(h => {
-            const total = SEG.reduce((s, g) => s + h.groups[g.key], 0) || 1
+            const total = SEG.reduce((sum, g) => sum + h.groups[g.key], 0)
+            const segs = SEG.filter(g => h.groups[g.key] > 0)
             return (
-              <div key={h.name} className="rounded-2xl p-4" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
-                <div className="flex items-baseline justify-between gap-2 mb-2">
-                  <b style={{ fontSize: 15, color: 'var(--text)' }}>{h.short}</b>
-                  <span className="text-[11px]" style={{ ...mono, color: 'var(--text2)' }}>
+              <div key={h.name} className="grid items-center gap-3 my-2.5"
+                style={{ gridTemplateColumns: 'minmax(86px, 120px) 1fr minmax(58px, 74px)' }}>
+                <div>
+                  <b className="text-[13px]" style={{ color: 'var(--text)' }}>{h.short}</b>
+                  <span className="block text-[11px]" style={{ ...mono, color: 'var(--text2)' }}>
                     {t('{total} исходящих', { total: n(total) })}
                   </span>
                 </div>
-                <div className="flex rounded-lg overflow-hidden" style={{ height: 10 }}>
-                  {SEG.map(g => h.groups[g.key] > 0 && (
-                    <div key={g.key} title={`${t(g.label)}: ${n(h.groups[g.key])}`}
-                      style={{ width: `${(h.groups[g.key] / total) * 100}%`, background: g.color }} />
+                <div className="flex" style={{ gap: 2, height: 18 }}>
+                  {segs.map((g, i) => (
+                    <div key={g.key}
+                      title={`${h.short}: ${t(g.label)} — ${t('{part} из {total}', { part: n(h.groups[g.key]), total: n(total) })} (${pctText(h.groups[g.key] / total)})`
+                        + (g.key === 'talk' ? `; ${t('дольше минуты {long}', { long: n(h.talks60Total) })}` : '')}
+                      style={{ flex: `${h.groups[g.key]} 0 0`, background: g.color,
+                        borderRadius: `${i === 0 ? 4 : 0}px ${i === segs.length - 1 ? 4 : 0}px ${i === segs.length - 1 ? 4 : 0}px ${i === 0 ? 4 : 0}px` }} />
                   ))}
                 </div>
-                <div className="flex flex-col gap-1 mt-2.5">
-                  {SEG.map(g => (
-                    <div key={g.key} className="flex items-center gap-2 text-xs">
-                      <span style={{ width: 9, height: 9, borderRadius: 3, background: g.color, flexShrink: 0 }} />
-                      <span style={{ color: 'var(--text2)', flex: 1 }}>{t(g.label)}</span>
-                      <span style={{ ...mono, color: 'var(--text)' }}>{n(h.groups[g.key])}</span>
-                      <span style={{ ...mono, color: 'var(--text2)', width: 42, textAlign: 'right' }}>
-                        {pctText(h.groups[g.key] / total)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-                {h.groups.err >= 200 && (
-                  <div className="text-[11px] mt-2.5 pt-2" style={{ borderTop: '1px solid var(--border)', color: 'var(--text2)' }}>
-                    {t('Сбои связи легли на {nums} номеров, до {top} наборов на один номер.', { nums: n(h.errNums), top: n(h.errTop) })}
-                    {h.errGapSec !== null && ` ${t('Средняя пауза между ними — {sec} с: похоже на автодозвон.', { sec: n(h.errGapSec) })}`}
-                  </div>
-                )}
-                <div className="text-[11px] mt-2" style={{ color: 'var(--text2)' }}>
-                  {t('Разговоров {talks}, из них дольше минуты {long}.', { talks: n(h.talksTotal), long: n(h.talks60Total) })}
+                <div className="text-right font-semibold" style={{ ...mono, color: 'var(--text)' }}>
+                  {total ? pctText(h.groups.err / total) : '—'}
+                  <span className="block text-[11px] font-normal" style={{ color: 'var(--text2)' }}>{t('сбой связи')}</span>
                 </div>
               </div>
             )
           })}
         </div>
+        {report.hunters.some(h => h.groups.err >= 200) && (
+          <ul className="text-[12.5px] mt-3 flex flex-col gap-1.5" style={{ color: 'var(--text2)', paddingLeft: 18, listStyle: 'disc', maxWidth: 860 }}>
+            {report.hunters.filter(h => h.groups.err >= 200).map(h => (
+              <li key={h.name}>
+                <b style={{ color: 'var(--text)' }}>{h.short}</b>:{' '}
+                {t('{err} {dials} со сбоем связи на {nums} {numbers}, до {top} {topDials} на один номер', {
+                  err: n(h.groups.err), dials: plural(h.groups.err, 'набор', 'набора', 'наборов', 'crm'),
+                  nums: n(h.errNums), numbers: plural(h.errNums, 'номер', 'номера', 'номеров', 'crm'),
+                  top: n(h.errTop), topDials: plural(h.errTop, 'набора', 'наборов', 'наборов', 'crm'),
+                })}
+                {h.errGapSec !== null && `, ${t('между ними в среднем {sec} с', { sec: n(h.errGapSec) })}`}.{' '}
+                {t('В зачёт плана они идут: зачтено {official}, без сбоев связи {real}.', { official: n(h.officialTotal), real: n(h.realTotal) })}
+              </li>
+            ))}
+          </ul>
+        )}
       </Section>
 
       <HunterExpertBlock report={report} />
@@ -386,13 +431,64 @@ export function HuntersView({ monthKey }: { monthKey: string }) {
   )
 }
 
-/** Тепловая карта по дням: наборы или минуты разговора против дневной нормы. */
+/**
+ * Клетка недели: записи против недельного плана и сколько из них пришли. План в первую
+ * очередь смотрится по пришедшим: запись, до которой клиент не дошёл, денег не приносит.
+ */
+function WeekCell({ w, bookDay }: { w: HunterWeek; bookDay: number }) {
+  const border = { borderBottom: '1px solid var(--border)' } as const
+  if (w.plan === null) {
+    return (
+      <td className="px-3 py-2 text-right text-[11px]" style={{ ...border, color: 'var(--text2)' }}
+        title={t('В эту неделю ещё не работал(а)')}>
+        {t('до выхода')}
+      </td>
+    )
+  }
+  const perDay = bookDay > 0
+  const fact = perDay ? (w.ndays ? w.fact / w.ndays : 0) : w.fact
+  const plan = perDay ? bookDay : w.plan
+  const pct = plan ? fact / plan : 0
+  const held = w.held ?? 0
+  const hp = w.heldPlan ?? null
+  const hpct = hp ? held / hp : 0
+  const color = (v: number, on: boolean) => (w.done && on ? TONE_COLOR[toneOf(v)] : 'var(--text2)')
+  const tip = [
+    t('{ndays} рабочих дней в месяце', { ndays: n(w.ndays) }),
+    perDay ? t('записано {fact} за неделю', { fact: n(w.fact) }) : '',
+    hp ? t('план пришедших {plan}', { plan: n(hp) }) : '',
+    w.done ? '' : t('неделя идёт'),
+  ].filter(Boolean).join('\n')
+  return (
+    <td className="px-3 py-2 text-right whitespace-nowrap" style={{ ...border, minWidth: 118 }} title={tip}>
+      <div style={{ ...mono, fontSize: 14 }}>
+        <b style={{ color: w.done ? TONE_COLOR[toneOf(pct)] : 'var(--text)', fontWeight: 600 }}>{n(fact)}</b>
+        <span className="text-[11px]" style={{ color: 'var(--text2)' }}> / {n(plan)}{perDay ? ` ${t('в день')}` : ''}</span>
+        {plan > 0 && <span className="text-[11px]" style={{ color: color(pct, true) }}> · {pctText(pct)}</span>}
+      </div>
+      <div className="text-[11px]" style={{ ...mono, color: 'var(--text2)' }}>
+        {t('пришли')}{' '}
+        <span style={{ color: hp ? color(hpct, true) : 'var(--text)' }}>{n(held)}</span>
+        {hp ? ` / ${n(hp)} · ${pctText(hpct)}` : ''}
+      </div>
+      {w.fact > 0 && (
+        <div className="text-[10.5px]" style={{ ...mono, color: 'var(--text2)' }}>
+          {t('доходимость {pct}', { pct: pctText(held / w.fact) })}
+        </div>
+      )}
+      {w.done && <div className="mt-1"><Bar pct={hp ? hpct : pct} /></div>}
+    </td>
+  )
+}
+
+/** Тепловая карта по дням: наборы или время разговора против дневной нормы. */
 function Heat({ report, metric }: { report: HunterReport; metric: 'dials' | 'talk' }) {
   const days = report.weekdays
   const title = metric === 'dials' ? t('Наборы по дням') : t('Время разговора по дням')
   const hint = metric === 'dials'
-    ? t('В клетке — наборы без сброса, под ними серым — те же наборы без сбоев связи. Цвет — против дневной нормы.')
-    : t('В клетке — чистые минуты разговора за день против дневной нормы.')
+    ? t('Наборы без сброса за день против дневной нормы.')
+    : t('Чистое время разговора за день, часы:минуты, против дневной нормы.')
+  const fmt = metric === 'dials' ? n : hm
 
   return (
     <Section title={title} hint={hint}>
@@ -408,14 +504,14 @@ function Heat({ report, metric }: { report: HunterReport; metric: 'dials' | 'tal
               {days.map(d => (
                 <th key={d} className="px-1 py-2 text-center text-[11px] font-medium"
                   style={{ color: d === report.today ? 'var(--text)' : 'var(--text2)', background: 'var(--surface2)',
-                    borderBottom: '1px solid var(--border)', minWidth: 34 }}
+                    borderBottom: '1px solid var(--border)', minWidth: metric === 'dials' ? 34 : 42 }}
                   title={dateFull(d)}>
                   {dayNum(d)}
                   <span className="block text-[9px] font-normal" style={{ color: 'var(--text2)' }}>{weekdayShort(d)}</span>
                 </th>
               ))}
               <th className="px-3 py-2 text-right text-[10px] uppercase tracking-wider"
-                style={{ color: 'var(--text2)', background: 'var(--surface2)', borderBottom: '1px solid var(--border)', minWidth: 92 }}>
+                style={{ color: 'var(--text2)', background: 'var(--surface2)', borderBottom: '1px solid var(--border)', minWidth: 132 }}>
                 {t('Среднее')}
               </th>
             </tr>
@@ -426,13 +522,14 @@ function Heat({ report, metric }: { report: HunterReport; metric: 'dials' | 'tal
               const norm = metric === 'dials' ? h.norm.dials : h.norm.talkMin
               const avg = metric === 'dials' ? h.officialAvg : h.talkAvgMin
               const ok = metric === 'dials' ? h.officialOk : h.talkOk
+              const judged = h.evalDays > 0 && norm > 0
               return (
                 <tr key={h.name}>
                   <td className="px-3 py-1.5 text-sm whitespace-nowrap"
                     style={{ borderBottom: '1px solid var(--border)', background: 'var(--surface)', position: 'sticky', left: 0, zIndex: 1 }}>
                     {h.short}
-                    <span className="block text-[10px]" style={{ color: 'var(--text2)' }}>
-                      {t('норма {norm}', { norm: n(norm) })}
+                    <span className="block text-[10px]" style={{ ...mono, color: 'var(--text2)' }}>
+                      {t('норма {norm}', { norm: fmt(norm) })}
                     </span>
                   </td>
                   {days.map(d => (
@@ -440,11 +537,16 @@ function Heat({ report, metric }: { report: HunterReport; metric: 'dials' | 'tal
                       today={report.today} firstDay={h.norm.firstDay}
                       except={d in report.exceptDays ? report.exceptDays[d] || t('причина не указана') : undefined} />
                   ))}
-                  <td className="px-3 py-1.5 text-right" style={{ borderBottom: '1px solid var(--border)' }}>
-                    <div style={{ ...mono, fontSize: 14 }}>{n1(avg)}</div>
-                    <div className="text-[10px]" style={{ ...mono, color: 'var(--text2)' }}>
-                      {t('{ok} из {all} дней', { ok: n(ok), all: n(h.evalDays) })}
+                  <td className="px-3 py-1.5 text-right whitespace-nowrap" style={{ borderBottom: '1px solid var(--border)' }}>
+                    <div style={{ ...mono, fontSize: 14, fontWeight: 600,
+                      color: judged ? TONE_COLOR[toneOf(avg / norm)] : 'var(--text2)' }}>
+                      {judged ? fmt(avg) : '—'}
                     </div>
+                    {judged && (
+                      <div className="text-[10px]" style={{ ...mono, color: 'var(--text2)' }}>
+                        {t('норма взята {ok} {days} из {all}', { ok: n(ok), days: plural(ok, 'день', 'дня', 'дней', 'crm'), all: n(h.evalDays) })}
+                      </div>
+                    )}
                   </td>
                 </tr>
               )
@@ -456,6 +558,7 @@ function Heat({ report, metric }: { report: HunterReport; metric: 'dials' | 'tal
         <span>{TONE_MARK.ok} <span style={{ color: TONE_COLOR.ok }}>{t('норма взята')}</span></span>
         <span>{TONE_MARK.warn} <span style={{ color: TONE_COLOR.warn }}>{t('от 80 % нормы')}</span></span>
         <span>{TONE_MARK.bad} <span style={{ color: TONE_COLOR.bad }}>{t('меньше 80 %')}</span></span>
+        {metric === 'dials' && <span>{t('сверху — зачтено в план и зарплату, снизу — то же без сбоев связи')}</span>}
         <span>{t('штриховка — день вне оценки, пусто — ещё не было')}</span>
       </div>
     </Section>
@@ -491,7 +594,7 @@ function HeatCell({ day, date, norm, metric, today, except, firstDay }: {
     except ? `${t('вне оценки')}: ${except}` : '',
     day ? t('зачтено {official}, исходящих {out}, входящих принято {inAns}', { official: n(day.official), out: n(day.out), inAns: n(day.inAns) }) : '',
     day ? t('сам сбросил {self}, сбоев связи {err}', { self: n(day.self), err: n(day.err) }) : '',
-    day ? t('разговоров {talks}, минут {min}', { talks: n(day.talks), min: n1(day.talkMin) }) : '',
+    day ? t('разговоров {talks}, разговор {time}', { talks: n(day.talks), time: hm(day.talkMin) }) : '',
     date === today ? t('день идёт') : '',
   ].filter(Boolean).join('\n')
 
@@ -503,7 +606,7 @@ function HeatCell({ day, date, norm, metric, today, except, firstDay }: {
         background: striped
           ? 'repeating-linear-gradient(45deg, var(--surface2) 0 4px, transparent 4px 8px)'
           : `color-mix(in srgb, ${TONE_COLOR[tn]} 12%, transparent)` }}>
-      {metric === 'dials' ? n(value) : n1(value)}
+      {metric === 'dials' ? n(value) : hm(value)}
       {metric === 'dials' && day && day.real !== day.official && (
         <span className="block text-[9px]" style={{ color: 'var(--text2)' }}>{n(day.real)}</span>
       )}
