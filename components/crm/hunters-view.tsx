@@ -36,6 +36,9 @@ export function HuntersView({ monthKey }: { monthKey: string }) {
   const [freezing, setFreezing] = useState(false)
   const [settings, setSettings] = useState<Record<string, HunterSettings>>({})
   const [freezeMsg, setFreezeMsg] = useState('')
+  // Состав, показанный до ответа сервера: пересчёт месяца занимает десятки секунд,
+  // и всё это время список не должен выглядеть так, будто кнопку не нажали
+  const [rosterDraft, setRosterDraft] = useState<Hunter[] | null>(null)
   const noteRef = useRef<HTMLTextAreaElement | null>(null)
 
   const load = useCallback(async (fresh: boolean) => {
@@ -77,12 +80,12 @@ export function HuntersView({ monthKey }: { monthKey: string }) {
   // Состав меняется редко, но меняет всё: пересчитываем месяц сразу, иначе новый человек
   // появится в списке, а в карточках и зарплате его не будет до следующего обновления
   const saveRoster = useCallback(async (list: Hunter[]) => {
-    setSaving(true)
+    setRosterDraft(list); setSaving(true)
     try {
       await fetch('/api/crm', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'saveHunters', hunters: list }) })
       await load(true)
-    } finally { setSaving(false) }
+    } finally { setSaving(false); setRosterDraft(null) }
   }, [load])
 
   const saveNote = useCallback(async (text: string) => {
@@ -110,6 +113,10 @@ export function HuntersView({ monthKey }: { monthKey: string }) {
 
   const monthOver = useMemo(() => !!report && report.monthKey < report.today.slice(0, 7), [report])
 
+  const roster = rosterDraft ?? report?.roster ?? []
+  // Кого добавили, того в предложении уже нет, даже пока месяц пересчитывается
+  const candidates = (report?.candidates ?? []).filter(c => !roster.some(h => h.name === c.name))
+
   if (loading) {
     return (
       <div className="flex items-center gap-2 py-16 justify-center text-sm" style={{ color: 'var(--text2)' }}>
@@ -126,7 +133,7 @@ export function HuntersView({ monthKey }: { monthKey: string }) {
           {t('За этот месяц звонков нет. Список хантеров задаётся в таблице маркетинга, звонки приходят из таблицы телефонии.')}
         </div>
         {report && (
-          <HunterRosterBlock roster={report.roster ?? []} candidates={report.candidates ?? []}
+          <HunterRosterBlock roster={roster} candidates={candidates}
             saving={saving || refreshing} onSave={saveRoster} />
         )}
       </div>
@@ -172,7 +179,7 @@ export function HuntersView({ monthKey }: { monthKey: string }) {
         </div>
       )}
 
-      <HunterRosterNotice candidates={report.candidates ?? []} />
+      <HunterRosterNotice candidates={candidates} />
 
       {/* Главное — выводы руками: цифры их не заменяют */}
       <Section title={t('Главное')} hint={t('Выводы за месяц — пишутся руками и сохраняются вместе с месяцем.')}>
@@ -354,7 +361,7 @@ export function HuntersView({ monthKey }: { monthKey: string }) {
       <HunterPayBlock hunters={report.hunters} settings={settings} saving={saving}
         onPay={patchPay} onRoles={patchRoles} />
 
-      <HunterRosterBlock roster={report.roster ?? []} candidates={report.candidates ?? []}
+      <HunterRosterBlock roster={roster} candidates={candidates}
         saving={saving || refreshing} onSave={saveRoster} />
 
       {/* Как считалось: без этого блока цифры спорные */}
