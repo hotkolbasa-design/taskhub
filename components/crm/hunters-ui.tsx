@@ -28,38 +28,41 @@ export const TONE_MARK: Record<Tone, string> = { ok: '✓', warn: '!', bad: '✕
  * Полоса выполнения. Шкала до 125 %, риска на месте ста процентов:
  * иначе перевыполнение не отличить от ровно взятой нормы.
  */
-export function Bar({ pct, tone }: { pct: number; tone?: Tone }) {
+export function Bar({ pct, tone, muted }: { pct: number; tone?: Tone; muted?: boolean }) {
   const tn = tone ?? toneOf(pct)
   const width = Math.max(0, Math.min(pct / 1.25, 1)) * 100
   return (
     <div style={{ position: 'relative', height: 6, borderRadius: 999, background: 'var(--surface2)', overflow: 'hidden' }}>
-      <div style={{ position: 'absolute', inset: 0, width: `${width}%`, background: TONE_COLOR[tn], borderRadius: 999 }} />
+      <div style={{ position: 'absolute', inset: 0, width: `${width}%`, background: muted ? 'var(--border)' : TONE_COLOR[tn], borderRadius: 999 }} />
       <div style={{ position: 'absolute', top: 0, bottom: 0, left: '80%', width: 1, background: 'var(--border)' }} />
     </div>
   )
 }
 
 /** Строка «факт из плана» с полосой: основной способ показать норму. */
-export function Metric({ label, fact, plan, unit, hint }: {
-  label: string; fact: number; plan: number; unit?: string; hint?: string
+export function Metric({ label, fact, plan, unit, hint, idle }: {
+  label: string; fact: number; plan: number; unit?: string; hint?: string; idle?: boolean
 }) {
   const pct = plan > 0 ? fact / plan : 0
+  // Пока спрашивать не с чего — месяц только начался, неделя ещё идёт — норма не оценивается:
+  // красный «✕ 0 %» в первый день месяца читался бы как провал.
+  const off = idle || plan <= 0
   const tn = toneOf(pct)
   return (
     <div className="mt-2.5">
       <div className="flex items-baseline justify-between gap-2">
         <span className="text-xs" style={{ color: 'var(--text2)' }}>{label}</span>
-        <span className="text-xs" style={{ ...mono, color: TONE_COLOR[tn] }}>
-          {TONE_MARK[tn]} {plan > 0 ? pctText(pct) : '—'}
+        <span className="text-xs" style={{ ...mono, color: off ? 'var(--text2)' : TONE_COLOR[tn] }}>
+          {off ? '—' : `${TONE_MARK[tn]} ${pctText(pct)}`}
         </span>
       </div>
       <div className="flex items-baseline gap-1.5 mb-1">
-        <b style={{ ...mono, fontSize: 19, color: 'var(--text)' }}>{n1(fact)}</b>
+        <b style={{ ...mono, fontSize: 19, color: off ? 'var(--text2)' : 'var(--text)' }}>{n1(fact)}</b>
         <span className="text-xs" style={{ ...mono, color: 'var(--text2)' }}>
           {plan > 0 ? `/ ${n1(plan)}` : ''} {unit ?? ''}
         </span>
       </div>
-      <Bar pct={pct} tone={tn} />
+      <Bar pct={off ? 0 : pct} tone={tn} muted={off} />
       {hint && <div className="text-[11px] mt-1" style={{ color: 'var(--text2)' }}>{hint}</div>}
     </div>
   )

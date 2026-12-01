@@ -184,17 +184,21 @@ export function HuntersView({ monthKey }: { monthKey: string }) {
                 </div>
 
                 <Metric label={t('Наборов в будний день')} fact={h.officialAvg} plan={h.norm.dials}
-                  hint={t('за месяц {total}', { total: n(h.officialTotal) })} />
+                  idle={h.evalDays === 0} hint={t('за месяц {total}', { total: n(h.officialTotal) })} />
                 <Metric label={t('Разговора в будний день, мин')} fact={h.talkAvgMin} plan={h.norm.talkMin}
-                  hint={t('за месяц {total}', { total: hours(h.talkTotalMin) })} />
+                  idle={h.evalDays === 0} hint={t('за месяц {total}', { total: hours(h.talkTotalMin) })} />
                 <Metric label={bookDay ? t('Записей в будний день') : t('Записей за закрытые недели')}
                   fact={bookFact} plan={bookPlan}
                   hint={t('за месяц {total}', { total: n(h.bookMonth) })} />
 
                 <div className="text-[11px] mt-3 pt-2.5" style={{ borderTop: '1px solid var(--border)', color: 'var(--text2)' }}>
-                  {t('Норма наборов — {a} из {b}, разговора — {c} из {b}.', { a: n(h.officialOk), b: n(h.evalDays), c: n(h.talkOk) })}
-                  {' '}
-                  {t('Без сбоев связи: {real} в день.', { real: n1(h.realAvg) })}
+                  {h.evalDays === 0
+                    ? t('Спрашивать пока не с чего: прошедших будних дней в месяце нет.')
+                    : <>
+                        {t('Норма наборов — {a} из {b}, разговора — {c} из {b}.', { a: n(h.officialOk), b: n(h.evalDays), c: n(h.talkOk) })}
+                        {' '}
+                        {t('Без сбоев связи: {real} в день.', { real: n1(h.realAvg) })}
+                      </>}
                   {h.wa.count > 0 && ` ${t('Плюс {calls} по WhatsApp, {min} мин.', { calls: n(h.wa.count), min: n(h.wa.minutes) })}`}
                 </div>
               </div>

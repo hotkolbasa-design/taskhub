@@ -462,6 +462,7 @@ export const crm: Record<string, string> = {
   'Записей в будний день': 'Bookings per weekday',
   'Записей за закрытые недели': 'Bookings over closed weeks',
   'Норма наборов — {a} из {b}, разговора — {c} из {b}.': 'Dial target met {a} days out of {b}, talk target {c} out of {b}.',
+  'Спрашивать пока не с чего: прошедших будних дней в месяце нет.': 'Nothing to judge yet: no weekday has finished this month.',
   'Без сбоев связи: {real} в день.': 'Excluding dropped lines: {real} a day.',
   'Плюс {calls} по WhatsApp, {min} мин.': 'Plus {calls} WhatsApp calls, {min} min.',
   'Записи на консультацию по неделям': 'Bookings by week',
