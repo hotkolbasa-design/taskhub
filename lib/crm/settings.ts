@@ -5,7 +5,7 @@
 import { sheetValues, updateRange } from './sheets'
 import { DEFAULT_PAY, DEFAULT_ROLES } from './hunter-pay'
 import { normalizePlan } from './plan'
-import type { MergedGroup, MonthPlan, Hunter, HunterSettings, HunterPay, HunterRoles } from './types'
+import type { MergedGroup, MonthPlan, Hunter, HunterSettings, HunterPay, HunterRoles, HunterNorm } from './types'
 
 const SHEET = 'МаркетингРасходы'
 
@@ -77,8 +77,8 @@ export async function saveHunters(hunters: Hunter[]): Promise<void> {
 }
 
 // Оплата и роли хантеров (K7:L7). Дневные нормы наборов и разговоров здесь не держим:
-// они живут в блоке «НОРМАТИВЫ НА МЕСЯЦ» листа месяца таблицы звонков — там их правит РОП,
-// и по ним же лист красит дни. Два места с одной нормой разъехались бы на первой правке
+// их правит РОП в блоке «НОРМАТИВЫ НА МЕСЯЦ» листа месяца таблицы звонков, а TaskHub
+// хранит только их копию (K9:L9) на случай, когда листа месяца нет
 
 export async function getHunterSettings(): Promise<Record<string, HunterSettings>> {
   let stored: Record<string, { pay?: Partial<HunterPay>; roles?: Partial<HunterRoles> }> = {}
@@ -103,6 +103,23 @@ export async function getHunterSettings(): Promise<Record<string, HunterSettings
 
 export async function saveHunterSettings(settings: Record<string, HunterSettings>): Promise<void> {
   await updateRange(SHEET, 'K7:L7', [['hunterSettings', JSON.stringify(settings)]], 'RAW')
+}
+
+// Копия блока «НОРМАТИВЫ НА МЕСЯЦ» по месяцам (K9:L9). Правят нормы по-прежнему в листе месяца,
+// копия обновляется сама при каждом пересчёте. Нужна на случай, когда листа месяца нет:
+// база отдела — сырые листы звонков, а лист месяца производный, и его могут убрать
+export type StoredNorms = { from: string; byName: Record<string, HunterNorm>; except: Record<string, string> }
+
+export async function getHunterNorms(): Promise<Record<string, StoredNorms>> {
+  try {
+    const values = await sheetValues(SHEET, 'K9:L9')
+    if (values[0]?.[0] === 'hunterNorms' && values[0]?.[1]) return JSON.parse(String(values[0][1]))
+  } catch {}
+  return {}
+}
+
+export async function saveHunterNorms(norms: Record<string, StoredNorms>): Promise<void> {
+  await updateRange(SHEET, 'K9:L9', [['hunterNorms', JSON.stringify(norms)]], 'RAW')
 }
 
 // Блок «Главное» на странице хантеров: по строке на вывод, на каждый месяц свой текст (K8:L8)

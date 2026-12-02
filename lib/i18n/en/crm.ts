@@ -512,6 +512,10 @@ export const crm: Record<string, string> = {
   'Зарплата за месяц': 'Pay for the month',
   'Считается сама из ставок и факта месяца': 'Calculated from the rates and this month\'s actuals',
   'Ставки задаются ниже, в «Условиях оплаты», и хранятся в таблице. Количество берётся из этого же отчёта: дни с нормой — по норме наборов листа месяца, записи и проведённые — из «Итогов» собеседований.': 'Rates are set below, under pay terms, and stored in the sheet. The quantities come from this same report: days on target from the month sheet\'s dial target, bookings and held interviews from the interviews workbook.',
+  'Оклад — по разговору: оклад × разговор за месяц ÷ норма, но не больше оклада. Разговор — телефония и WhatsApp за весь месяц, выходные тоже; норма — минуты в будний день × все будни месяца, новеньким так же.': 'Base pay follows talk time: base × talk time for the month ÷ target, capped at the base. Talk time is phone plus WhatsApp for the whole month, weekends included; the target is minutes per weekday × all weekdays of the month, the same for newcomers.',
+  'по разговору за месяц, не больше оклада': 'by talk time for the month, capped at the base',
+  'полный, при выполненной норме разговора за месяц': 'in full when the monthly talk target is met',
+  'из': 'of',
   'Составляющая': 'Component',
   'наборы без сбоев связи': 'dials without dropped lines',
   'наборы без сброса': 'dials without hang-ups',
@@ -608,6 +612,8 @@ export const crm: Record<string, string> = {
   'Пересобрать не из чего: звонки этого месяца уже в архиве. Прежний снимок остался как был.':
     'Nothing to rebuild from: this month\u2019s calls are already archived. The previous snapshot is untouched.',
   'Снимок не сохранён.': 'The snapshot was not saved.',
+  'Звонков этого месяца в таблице уже меньше, чем в снимке, — часть ушла в архив. Прежний снимок остался как был.':
+    'The table now has fewer calls for this month than the snapshot: some have been archived. The previous snapshot is untouched.',
 
   // хантеры: карточки, недели, состав наборов, тепловые таблицы (доработка 01.12.2026)
   'hunters|за месяц': 'for the month',

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { revalidateTag } from 'next/cache'
 import { isDemoReadOnly } from '@/lib/demo/read-only'
 import { computeDashboardData } from '@/lib/crm/compute'
 import { readSnapshot, writeSnapshot } from '@/lib/crm/snapshots'
@@ -7,12 +8,17 @@ import { freezeHunterMonth } from '@/lib/crm/hunters'
 export const maxDuration = 60
 
 /**
- * Фиксация прошлого месяца. Запускается 3-го числа — за сутки до того, как скрипт
- * Битрикса уносит строки месяца в архивную таблицу и удаляет их из рабочих листов
- * (4-го числа в 03:00 по Алматы). Без снимка месяц после архивации показал бы нули.
+ * Фиксация прошлого месяца до того, как скрипт Битрикса уносит строки месяца в архивную
+ * таблицу (4-го числа в 03:00 по Алматы). Без снимка месяц после архивации показал бы нули.
+ * Крон — 1, 2 и 3-го числа в 06:00 по Алматы, один маршрут, чтобы не плодить кронов.
  *
- * Вызов идемпотентный: если снимок уже есть, ничего не перезаписываем — вручную
- * зафиксированный месяц остаётся как есть.
+ * Хантеры (их база — сырые листы звонков): 1-го и 2-го снимок пересобирается — ко 2-му
+ * доезжают звонки последнего дня; неполный пересчёт полный снимок не затирает. 3-го — только
+ * если снимка всё ещё нет.
+ *
+ * Воронка CRM — 3-го, идемпотентно: если снимок уже есть, ничего не перезаписываем —
+ * вручную зафиксированный месяц остаётся как есть. Ручной прогон: ?month=YYYY-MM&key=…,
+ * &hunters=refresh — пересобрать хантеров, &crm=0 — воронку не трогать.
  */
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
@@ -30,10 +36,18 @@ export async function GET(req: NextRequest) {
 
   const now = new Date()
   const target = searchParams.get('month') ?? previousMonth(now)
+  const day = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Almaty', day: 'numeric' }).format(now))
+  const huntersMode = searchParams.get('hunters') === 'refresh' || day <= 2 ? 'refresh' : 'once'
 
   // Статистика хантеров фиксируется отдельным снимком: её считают сырые звонки
   // телефонии, а они уезжают в архивную таблицу тем же 4-м числом
-  const hunters = await freezeHunterMonth(target).catch(e => ({ status: 'error', message: String(e?.message ?? e) }))
+  const hunters = await freezeHunterMonth(target, huntersMode)
+    .catch(e => ({ status: 'error', message: String(e?.message ?? e) }))
+  if (hunters.status === 'frozen') revalidateTag(`crm-hunters:${target}`, 'max')
+
+  // 1–2-го воронку не фиксируем: стадии прошлого месяца ещё доезжают, её срок — 3-е
+  const crm = searchParams.get('crm') ?? (searchParams.get('month') || day >= 3 ? '1' : '0')
+  if (crm === '0') return NextResponse.json({ month: target, status: 'crm-skipped', hunters })
 
   try {
     const existing = await readSnapshot(target)

@@ -110,7 +110,7 @@ export type HunterDayStat = {
   evaluable: boolean   // будний, уже прошедший, не вне оценки и не раньше первого дня
 }
 
-/** Норматив хантера — читается из блока «НОРМАТИВЫ НА МЕСЯЦ» листа месяца. */
+/** Норматив хантера — из блока «НОРМАТИВЫ НА МЕСЯЦ» листа месяца или его копии в настройках раздела. */
 export type HunterNorm = {
   calls: number        // всех наборов в день
   dials: number        // наборов без сброса в день
@@ -163,7 +163,11 @@ export type HunterSettings = { pay: HunterPay; roles: HunterRoles }
 
 /** Посчитанная оплата: каждая составляющая отдельно, чтобы было видно, из чего сумма. */
 export type HunterPayResult = {
-  base: number
+  base: number          // начисленный оклад: оклад × доля нормы разговора, не больше оклада
+  baseFull: number      // оклад из условий
+  baseShare: number     // доля нормы разговора, 0…1
+  talkFact: number      // разговор за месяц, минуты: телефония и WhatsApp
+  talkNorm: number      // норма разговора за месяц, минуты
   normDays: number; normDaysSum: number
   dials: number; dialsSum: number
   booked: number; bookedSum: number
@@ -225,7 +229,7 @@ export type HunterReport = {
   days: string[]
   weekdays: string[]
   exceptDays: Record<string, string>     // дни вне оценки и почему
-  normsFrom: string | null               // лист, из которого взяты нормативы
+  normsFrom: string | null               // лист, из которого взяты нормативы; «(копия)» — листа нет, взята копия TaskHub
   hunters: HunterCard[]
   experts: ExpertCard[]
   settings: Record<string, HunterSettings>

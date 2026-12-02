@@ -115,6 +115,7 @@ export function HuntersView({ monthKey }: { monthKey: string }) {
       // можно только пока они на месте, и прежний снимок при этом остаётся целым
       setFreezeMsg(out.status === 'frozen' ? t('Снимок пересобран.')
         : out.status === 'no-data' ? t('Пересобрать не из чего: звонки этого месяца уже в архиве. Прежний снимок остался как был.')
+        : out.status === 'kept' ? t('Звонков этого месяца в таблице уже меньше, чем в снимке, — часть ушла в архив. Прежний снимок остался как был.')
         : t('Снимок не сохранён.'))
       if (out.status === 'frozen') await load(true)
     } finally { setFreezing(false) }

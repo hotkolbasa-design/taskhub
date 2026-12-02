@@ -1,6 +1,7 @@
 import { unstable_cache } from 'next/cache'
 import { sheetValuesFrom } from './sheets'
-import { getHunters, getHunterSettings, getHunterNotes } from './settings'
+import { getHunters, getHunterSettings, getHunterNotes, getHunterNorms, saveHunterNorms, type StoredNorms } from './settings'
+import { isDemoReadOnly } from '@/lib/demo/read-only'
 import { computePay, DEFAULT_PAY } from './hunter-pay'
 import { readSnapshot, writeSnapshot } from './snapshots'
 import { serialToDateKey } from './utils'
@@ -76,15 +77,37 @@ function parseDmy(text: unknown): string | null {
   return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`
 }
 
-type Norms = { byName: Record<string, HunterNorm>; except: Record<string, string>; from: string | null }
+// own — нормы заданы на этот месяц; false — унаследованы от прошлого, и по ним
+// нельзя судить, кого РОП вписал в этом месяце
+type Norms = { byName: Record<string, HunterNorm>; except: Record<string, string>; from: string | null; own: boolean }
 
 /**
- * Нормативы и дни вне оценки — из блока «НОРМАТИВЫ НА МЕСЯЦ» листа месяца.
- * Второго места с нормой быть не должно: в таблице её правит РОП, и по ней же лист
- * красит дни, поэтому своя копия в TaskHub разъехалась бы на первой правке.
+ * Нормативы и дни вне оценки. Правит их РОП в блоке «НОРМАТИВЫ НА МЕСЯЦ» листа месяца,
+ * но сам лист — производный от сырых звонков, и его могут убрать. Поэтому блок, пока он
+ * есть, копируется в настройки раздела, а без листа берётся копия этого месяца или, если
+ * её нет, нормы последнего месяца с копией: норма действует, пока её не поменяли.
+ * Дни вне оценки не наследуются — сбой телефонии одного месяца к другому отношения не имеет.
  */
 async function readNorms(monthKey: string): Promise<Norms> {
-  const out: Norms = { byName: {}, except: {}, from: null }
+  const [sheet, stored] = await Promise.all([readNormsSheet(monthKey), getHunterNorms()])
+  if (sheet.from) {
+    const copy: StoredNorms = { from: sheet.from, byName: sheet.byName, except: sheet.except }
+    if (!isDemoReadOnly() && JSON.stringify(stored[monthKey]) !== JSON.stringify(copy)) {
+      try { await saveHunterNorms({ ...stored, [monthKey]: copy }) } catch {}
+    }
+    return sheet
+  }
+  const mine = stored[monthKey]
+  if (mine) return { byName: mine.byName, except: mine.except, from: `${mine.from} (копия)`, own: true }
+  const prev = Object.keys(stored).filter(k => k < monthKey).sort().pop()
+  if (!prev) return sheet
+  const byName: Record<string, HunterNorm> = {}
+  for (const [name, norm] of Object.entries(stored[prev].byName)) byName[name] = { ...norm, firstDay: null }
+  return { byName, except: {}, from: `${stored[prev].from} (копия)`, own: false }
+}
+
+async function readNormsSheet(monthKey: string): Promise<Norms> {
+  const out: Norms = { byName: {}, except: {}, from: null, own: true }
   const label = monthLabel(monthKey)
   for (const sheet of [`${label}: Звонки`, `Звонки ${label}`]) {
     let rows: (string | number | boolean)[][] = []
@@ -203,7 +226,10 @@ async function readPayments(monthKey: string): Promise<{ byHunter: Record<string
   return out
 }
 
-/** Звонки WhatsApp вносятся руками: телефония их не видит, но работа это та же. */
+// Имя в листе WhatsApp пишут руками и по-разному («Имя», «имя Ф.»): сходится по первому слову
+const waKey = (name: string) => shortName(name).toLowerCase().replace(/ё/g, 'е')
+
+/** Звонки WhatsApp вносятся руками: телефония их не видит, но работа это та же. Ключ — waKey(имя). */
 async function readWhatsapp(monthKey: string): Promise<Record<string, { count: number; minutes: number }>> {
   const out: Record<string, { count: number; minutes: number }> = {}
   let rows: (string | number | boolean)[][] = []
@@ -218,9 +244,10 @@ async function readWhatsapp(monthKey: string): Promise<Record<string, { count: n
     const raw = String(r[4] ?? '').trim()
     const value = num((raw.replace(',', '.').match(/[\d.]+/) ?? ['0'])[0])
     const minutes = raw.includes('сек') ? value / 60 : value
-    out[who] ??= { count: 0, minutes: 0 }
-    out[who].count++
-    out[who].minutes += minutes
+    const key = waKey(who)
+    out[key] ??= { count: 0, minutes: 0 }
+    out[key].count++
+    out[key].minutes += minutes
   }
   return out
 }
@@ -243,7 +270,7 @@ export async function computeHunters(monthKey: string): Promise<HunterReport> {
     getHunterNotes(),
   ])
 
-  type Agg = HunterDayStat & { _err: number[] }
+  type Agg = HunterDayStat & { _err: number[]; _sec: number }
   const byName = new Map<string, Map<string, Agg>>()
   const groups = new Map<string, { talk: number; self: number; err: number; miss: number }>()
   const errNumbers = new Map<string, Map<string, number>>()
@@ -255,7 +282,7 @@ export async function computeHunters(monthKey: string): Promise<HunterReport> {
     let d = m.get(date)
     if (!d) {
       d = { date, out: 0, inAns: 0, self: 0, err: 0, official: 0, real: 0,
-            talks: 0, talks60: 0, talkMin: 0, evaluable: false, _err: [] }
+            talks: 0, talks60: 0, talkMin: 0, evaluable: false, _err: [], _sec: 0 }
       m.set(date, d)
     }
     return d
@@ -286,7 +313,9 @@ export async function computeHunters(monthKey: string): Promise<HunterReport> {
     const err = outcome === 'Ошибка связи' || outcome === 'Запрещён' || outcome.startsWith('код ')
 
     const d = touch(who, date)
-    d.talkMin += sec / 60
+    // Разговор — исходящие и принятые входящие, как «Продолжительность звонков» листа месяца.
+    // У непринятого входящего тоже бывает длительность — это ожидание на линии, не работа
+    if (outgoing || answered) d._sec += sec
     if (outcome === 'Разговор') { d.talks++; if (sec >= 60) d.talks60++ }
 
     if (outgoing) {
@@ -314,12 +343,21 @@ export async function computeHunters(monthKey: string): Promise<HunterReport> {
     const got = byName.get(h.name) ?? new Map<string, Agg>()
     const short = shortName(h.name)
 
+    // Секунды за месяц — без округления по дням: по ним считается оклад, и сумма должна
+    // сходиться с листом отдела до тенге
+    let talkSecTotal = 0
     const dayStats: HunterDayStat[] = days.map(date => {
       const a = got.get(date)
-      const base: HunterDayStat = a
-        ? { ...a, official: a.out + a.inAns - a.self, real: a.out - a.self - a.err, evaluable: false }
-        : { date, out: 0, inAns: 0, self: 0, err: 0, official: 0, real: 0, talks: 0, talks60: 0, talkMin: 0, evaluable: false }
-      base.talkMin = Math.round(base.talkMin * 10) / 10
+      let base: HunterDayStat
+      if (a) {
+        const { _err, _sec, ...rest } = a
+        void _err
+        talkSecTotal += _sec
+        base = { ...rest, official: a.out + a.inAns - a.self, real: a.out - a.self - a.err,
+                 talkMin: Math.round(_sec / 6) / 10, evaluable: false }
+      } else {
+        base = { date, out: 0, inAns: 0, self: 0, err: 0, official: 0, real: 0, talks: 0, talks60: 0, talkMin: 0, evaluable: false }
+      }
       base.evaluable = !isWeekend(date) && date < today && !(date in norms.except)
         && (!norm.firstDay || date >= norm.firstDay)
       return base
@@ -365,14 +403,14 @@ export async function computeHunters(monthKey: string): Promise<HunterReport> {
       realOk: ev.filter(d => d.real >= norm.dials).length,
       talkOk: ev.filter(d => d.talkMin >= norm.talkMin).length,
       officialTotal: sum(d => d.official), realTotal: sum(d => d.real),
-      talkTotalMin: Math.round(sum(d => d.talkMin)),
+      talkTotalMin: talkSecTotal / 60,
       talksTotal: sum(d => d.talks), talks60Total: sum(d => d.talks60),
       weekendDays: dayStats.filter(d => isWeekend(d.date) && d.out > 0).length,
       groups: groups.get(h.name) ?? { talk: 0, self: 0, err: 0, miss: 0 },
       errNums: errNums.size,
       errTop: errNums.size ? Math.max(...errNums.values()) : 0,
       errGapSec: median(gaps),
-      wa: wa[h.name] ?? { count: 0, minutes: 0 },
+      wa: wa[waKey(h.name)] ?? { count: 0, minutes: 0 },
       weeks,
       bookFact: weeks.filter(w => w.done && w.plan !== null).reduce((s, w) => s + w.fact, 0),
       bookPlan: weeks.filter(w => w.done && w.plan !== null).reduce((s, w) => s + (w.plan ?? 0), 0),
@@ -412,7 +450,9 @@ export async function computeHunters(monthKey: string): Promise<HunterReport> {
   // и он высокий намеренно: телефония стоит у половины компании, и десятки наборов за месяц
   // набирают завучи, кураторы и руководители, которым нормы и зарплата хантера не нужны
   const CANDIDATE_DIALS = 400
-  const candidates: HunterCandidate[] = [...new Set([...Object.keys(norms.byName), ...callers.keys()])]
+  // унаследованные нормы — не признак: ушедший человек иначе предлагался бы каждый месяц
+  const inNorms = (name: string) => norms.own && name in norms.byName
+  const candidates: HunterCandidate[] = [...new Set([...Object.keys(norms.own ? norms.byName : {}), ...callers.keys()])]
     .filter(name => !names.has(name))
     .map(name => {
       const c = callers.get(name)
@@ -421,7 +461,7 @@ export async function computeHunters(monthKey: string): Promise<HunterReport> {
         dials: c?.dials ?? 0,
         days: c?.days.size ?? 0,
         booked: itogi.value('По хантерам', shortName(name), 'назначено', null),
-        inNorms: name in norms.byName,
+        inNorms: inNorms(name),
         firstDay: norms.byName[name]?.firstDay ?? null,
       }
     })
@@ -447,19 +487,37 @@ export async function computeHunters(monthKey: string): Promise<HunterReport> {
 
 const monthEnded = (monthKey: string) => monthKey < todayAlmaty().slice(0, 7)
 
+/** Наборов у людей, которые есть в обоих отчётах: состав мог поменяться между расчётами. */
+function dialsOf(report: HunterReport, names: Set<string>): number {
+  return report.hunters.filter(h => names.has(h.name)).reduce((s, h) => s + h.officialTotal, 0)
+}
+
 /**
  * Снимок месяца. Сырые звонки прошлого месяца уезжают из листа «Звонки» в архивную
- * таблицу 4-го числа, а формулы листа месяца к этому моменту заменяются значениями, —
- * после этого пересчитать месяц уже нечем. Поэтому законченный месяц один раз считается
- * и кладётся в лист «Snapshots» рядом со снимками воронки, а дальше читается оттуда.
+ * таблицу 4-го числа — после этого пересчитать месяц уже нечем. Поэтому законченный
+ * месяц считается и кладётся в лист «Snapshots» рядом со снимками воронки, а дальше
+ * читается оттуда.
+ *
+ * mode: 'once' — только если снимка ещё нет; 'refresh' — пересчитать и перезаписать
+ * (крон 1-го и 2-го числа, кнопка «Пересобрать снимок»). Перезапись не проходит, если
+ * в новом расчёте наборов меньше, чем в снимке: значит, строки уже уезжают в архив,
+ * и неполный пересчёт затёр бы полный.
  */
-export async function freezeHunterMonth(monthKey: string, force = false): Promise<{ status: string; hunters?: number }> {
-  if (!monthEnded(monthKey) && !force) return { status: 'month-not-ended' }
-  if (!force && await readSnapshot(`hunters:${monthKey}`)) return { status: 'already-frozen' }
+export async function freezeHunterMonth(
+  monthKey: string, mode: 'once' | 'refresh' = 'once',
+): Promise<{ status: string; hunters?: number; dials?: number; was?: number }> {
+  if (!monthEnded(monthKey)) return { status: 'month-not-ended' }
+  const old = (await readSnapshot(`hunters:${monthKey}`)) as unknown as HunterReport | null
+  if (old && mode === 'once') return { status: 'already-frozen' }
   const report = await computeHunters(monthKey)
   if (!report.hunters.some(h => h.officialTotal > 0)) return { status: 'no-data' }
+  if (old?.hunters) {
+    const both = new Set(report.hunters.map(h => h.name).filter(n => old.hunters.some(o => o.name === n)))
+    const dials = dialsOf(report, both), was = dialsOf(old, both)
+    if (dials < was) return { status: 'kept', dials, was }
+  }
   await writeSnapshot(`hunters:${monthKey}`, report)
-  return { status: 'frozen', hunters: report.hunters.length }
+  return { status: 'frozen', hunters: report.hunters.length, dials: report.hunters.reduce((s, h) => s + h.officialTotal, 0) }
 }
 
 /**

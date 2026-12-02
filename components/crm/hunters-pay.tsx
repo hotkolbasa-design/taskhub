@@ -4,11 +4,13 @@ import { useState } from 'react'
 import type { HunterCard, HunterPay, HunterRoles, HunterSettings } from '@/lib/crm/types'
 import { computePay, DEFAULT_PAY, DEFAULT_ROLES } from '@/lib/crm/hunter-pay'
 import { t, tc, plural, INTL_LOCALE, LOCALE } from '@/lib/i18n'
+import { hm } from './hunters-ui'
 
 const NF = new Intl.NumberFormat(INTL_LOCALE)
 const DEC = LOCALE === 'en' ? '.' : ','
 const n = (v: number) => NF.format(Math.round(v))
 const money = (v: number) => `${NF.format(Math.round(v))} ₸`
+const pct = (v: number) => `${NF.format(Math.round(v * 100))}%`
 
 const mono = { fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' } as const
 
@@ -31,7 +33,7 @@ function NumField({ value, label, onChange }: { value: number; label: string; on
 }
 
 const PAY_FIELDS: { key: keyof HunterPay; label: string; hint: string }[] = [
-  { key: 'base', label: 'Оклад', hint: 'за месяц' },
+  { key: 'base', label: 'Оклад', hint: 'полный, при выполненной норме разговора за месяц' },
   { key: 'perNormDay', label: 'За день с нормой', hint: 'день, в который норма наборов взята' },
   { key: 'perDial', label: 'За набор', hint: 'за каждый зачтённый набор' },
   { key: 'perBooked', label: 'За запись', hint: 'за назначенную консультацию' },
@@ -61,9 +63,13 @@ export function HunterPayBlock({ hunters, settings, saving, onPay, onRoles }: {
   const rolesOf = (h: HunterCard) => settings[h.name]?.roles ?? DEFAULT_ROLES
   const results = hunters.map(h => ({ h, pay: payOf(h), res: computePay(h, payOf(h)) }))
   const anyRate = results.some(r => r.res.total !== 0)
+  // Без единой ставки сумма не ноль, а «не считается»: у человека может не быть оклада вовсе
+  const hasRates = (p: HunterPay) => [p.base, p.perNormDay, p.perDial, p.perBooked, p.perHeld, p.perPrepay, p.adjust].some(v => v !== 0)
 
   const rows: { label: string; hint: string; count?: (r: typeof results[0]) => string; sum: (r: typeof results[0]) => number }[] = [
-    { label: 'Оклад', hint: 'за месяц', sum: r => r.res.base },
+    { label: 'Оклад', hint: 'по разговору за месяц, не больше оклада',
+      count: r => r.res.baseFull > 0 ? `${hm(r.res.talkFact)} ${t('из')} ${hm(r.res.talkNorm)} · ${pct(r.res.baseShare)}` : '',
+      sum: r => r.res.base },
     { label: 'Дни с нормой наборов', hint: 'ставка за день', count: r => `${n(r.res.normDays)} × ${n(r.pay.perNormDay)}`, sum: r => r.res.normDaysSum },
     { label: 'Наборы', hint: 'ставка за набор', count: r => `${n(r.res.dials)} × ${n(r.pay.perDial)}`, sum: r => r.res.dialsSum },
     { label: 'Записи на консультацию', hint: 'ставка за запись', count: r => `${n(r.res.booked)} × ${n(r.pay.perBooked)}`, sum: r => r.res.bookedSum },
@@ -81,6 +87,7 @@ export function HunterPayBlock({ hunters, settings, saving, onPay, onRoles }: {
         </span>
       </div>
       <p className="text-sm mt-1 mb-3" style={{ color: 'var(--text2)', maxWidth: 820 }}>
+        {t('Оклад — по разговору: оклад × разговор за месяц ÷ норма, но не больше оклада. Разговор — телефония и WhatsApp за весь месяц, выходные тоже; норма — минуты в будний день × все будни месяца, новеньким так же.')}{' '}
         {t('Ставки задаются ниже, в «Условиях оплаты», и хранятся в таблице. Количество берётся из этого же отчёта: дни с нормой — по норме наборов листа месяца, записи и проведённые — из «Итогов» собеседований.')}
       </p>
 
@@ -113,7 +120,7 @@ export function HunterPayBlock({ hunters, settings, saving, onPay, onRoles }: {
                 {results.map(r => (
                   <td key={r.h.name} className="px-3 py-2 text-right" style={{ borderBottom: '1px solid var(--border)' }}>
                     <span style={{ ...mono, fontSize: 13 }}>{row.sum(r) ? money(row.sum(r)) : '—'}</span>
-                    {row.count && (
+                    {row.count?.(r) && (
                       <span className="block text-[11px]" style={{ ...mono, color: 'var(--text2)' }}>{row.count(r)}</span>
                     )}
                   </td>
@@ -124,7 +131,7 @@ export function HunterPayBlock({ hunters, settings, saving, onPay, onRoles }: {
               <td className="px-3 py-3 font-semibold" style={{ fontSize: 13 }}>{t('Итого к выплате')}</td>
               {results.map(r => (
                 <td key={r.h.name} className="px-3 py-3 text-right font-semibold" style={{ ...mono, fontSize: 16 }}>
-                  {money(r.res.total)}
+                  {hasRates(r.pay) ? money(r.res.total) : '—'}
                 </td>
               ))}
             </tr>

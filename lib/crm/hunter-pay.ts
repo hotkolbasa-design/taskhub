@@ -9,18 +9,43 @@ export const DEFAULT_PAY: HunterPay = {
 
 export const DEFAULT_ROLES: HunterRoles = { bookWeek: 25, bookDay: 0, conductDay: 0, salesWeek: 0, heldWeek: 0, expertId: '' }
 
+// Оклад по разговору введён с этого месяца; прошлые месяцы оплачены полным окладом
+// и пересчитываться задним числом не должны
+const TALK_BASE_FROM = '2026-11'
+
 type PayBase = Pick<HunterCard,
-  'officialTotal' | 'realTotal' | 'officialOk' | 'realOk' | 'bookMonth' | 'held' | 'prepay'>
+  'officialTotal' | 'realTotal' | 'officialOk' | 'realOk' | 'bookMonth' | 'held' | 'prepay'
+  | 'talkTotalMin' | 'wa' | 'norm' | 'days'>
+
+/**
+ * Норма разговора за месяц для оклада: минуты в будний день × все будни месяца.
+ * Новенькому так же, без поправки на дату выхода, и дни вне оценки не вычитаются.
+ */
+export function talkNormMonth(card: Pick<HunterCard, 'norm' | 'days'>): number {
+  const weekdays = card.days.filter(d => {
+    const wd = new Date(d.date + 'T00:00:00Z').getUTCDay()
+    return wd !== 0 && wd !== 6
+  }).length
+  return card.norm.talkMin * weekdays
+}
 
 /**
  * Зарплата из ставок и факта месяца. Считается и на сервере (в отчёте), и в браузере,
  * чтобы сумма менялась сразу при правке ставки, — поэтому функция чистая и общая.
+ *
+ * Оклад — пропорционально разговору: MIN(оклад, оклад × факт ÷ норма). Факт — телефония
+ * и WhatsApp за весь месяц, выходные тоже; норма — talkNormMonth.
  */
 export function computePay(card: PayBase, pay: HunterPay): HunterPayResult {
   const dials = pay.dialSource === 'real' ? card.realTotal : card.officialTotal
   const normDays = pay.dialSource === 'real' ? card.realOk : card.officialOk
+  const talkFact = card.talkTotalMin + (card.wa?.minutes ?? 0)
+  const talkNorm = talkNormMonth(card)
+  const byTalk = (card.days[0]?.date ?? '') >= TALK_BASE_FROM && talkNorm > 0
+  const baseShare = byTalk ? Math.min(1, talkFact / talkNorm) : 1
   const r: HunterPayResult = {
-    base: pay.base,
+    base: pay.base * baseShare,
+    baseFull: pay.base, baseShare, talkFact, talkNorm,
     normDays, normDaysSum: normDays * pay.perNormDay,
     dials, dialsSum: dials * pay.perDial,
     booked: card.bookMonth, bookedSum: card.bookMonth * pay.perBooked,

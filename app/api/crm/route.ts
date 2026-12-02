@@ -201,7 +201,7 @@ export async function POST(req: NextRequest) {
     }
     // Ручная фиксация месяца: снимок статистики, пока сырые звонки ещё не уехали в архив
     if (action === 'freezeHunters') {
-      const res = await freezeHunterMonth(body.monthKey, body.force === true)
+      const res = await freezeHunterMonth(body.monthKey, body.force === true ? 'refresh' : 'once')
       if (body.monthKey) revalidateTag(`crm-hunters:${body.monthKey}`, 'max')
       return NextResponse.json({ ok: res.status === 'frozen', ...res })
     }
