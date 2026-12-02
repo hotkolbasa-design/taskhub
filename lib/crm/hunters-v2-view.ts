@@ -1,0 +1,1370 @@
+// Раздел CRM → «Хантеры», вид v2: страница одной HTML-строкой по утверждённому макету. Функция чистая —
+// без DOM и сети: те же данные дают ту же разметку, поэтому после каждой правки страницу можно перерисовать
+// целиком, а поведение (components/crm/hunters-v2-behaviour.ts) навесить заново.
+import type { HunterCard, HunterReport, HvGrid, HvLink, HvPersonCfg } from './types'
+import { HV_DEFAULT, normFallback, resolveGrids, resolvePerson, worksInMonth } from './hunters-v2-cfg'
+import { LOCALE, numericDate, plural, t } from '@/lib/i18n'
+
+// ── форматирование ────────────────────────────────────────────────────────────────
+
+const NB = ' '
+export const DEC = LOCALE === 'en' ? '.' : ','
+
+export function esc(x: unknown): string {
+  return String(x ?? '').replace(/[&<>"']/g, c =>
+    c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '"' ? '&quot;' : '&#x27;')
+}
+
+/** Только целые — правило раздела: десятые на странице не показываются. */
+export function fmt(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(n)) return '—'
+  const r = Math.round(n)
+  const s = String(Math.abs(r)).replace(/\B(?=(\d{3})+(?!\d))/g, LOCALE === 'en' ? ',' : NB)
+  return r < 0 ? `−${s}` : s
+}
+
+export const pct = (x: number | null | undefined) => `${Math.round((x && Number.isFinite(x) ? x : 0) * 100)}%`
+
+/** Минуты → «ЧЧ:ММ»: 62 → 01:02. */
+export function hm(mins: number | null | undefined): string {
+  const m = Math.max(0, Math.round(mins || 0))
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
+}
+
+/** Дробное число плана: 4,4 — без лишних нулей. */
+const num1 = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1).replace('.', DEC))
+
+export type St = 'ok' | 'warn' | 'bad' | 'na'
+
+export function status(p: number | null | undefined): [St, string] {
+  if (p == null || !Number.isFinite(p)) return ['na', '']
+  if (p >= 1) return ['ok', '✓']
+  if (p >= 0.8) return ['warn', '!']
+  return ['bad', '✕']
+}
+
+/** Значок нормы и процент: цвет несёт только значок, цифра — цветом текста. */
+export function mark(p: number | null | undefined, shown?: number | null, big = false): string {
+  const [st, ic] = status(p)
+  return `<span class="pc${big ? ' big' : ''}"><span class="st ${st}" aria-hidden="true">${ic}</span>${pct(shown ?? p)}</span>`
+}
+
+export const barWidth = (p: number | null | undefined) =>
+  (Math.min(Math.max(p && Number.isFinite(p) ? p : 0, 0), 1.25) / 1.25 * 100).toFixed(1)
+
+function bar(p: number | null | undefined): string {
+  return `<div class="track"><div class="fill ${status(p)[0]}" style="width:${barWidth(p)}%"></div><div class="tick"></div></div>`
+}
+
+/** Строка карточки «план и факт»: подпись, факт против плана, полоса до 125%. Без плана — без значка и полосы. */
+function metric(label: string, fact: string, plan: string | null, p: number | null, notes: string[] = [], sub = ''): string {
+  const subH = sub ? `<span class="m-s">${sub}</span>` : ''
+  const head = plan == null
+    ? `<div class="m-v"><b>${fact}</b><span class="m-p">${t('норма не задана')}</span></div>`
+    : `<div class="m-v"><b>${fact}</b><span class="m-p">/ ${plan}</span>${mark(p)}</div>${bar(p)}`
+  return `<div class="m"><div class="m-l">${esc(label)}${subH}</div>${head}${notes.map(x => `<div class="m-n">${x}</div>`).join('')}</div>`
+}
+
+/** «в 17 днях из 21» — предложный падеж: в 1 дне, в 21 дне, в остальных — днях. */
+function inDays(ok: number, n: number): string {
+  const k = Math.round(ok || 0)
+  return k % 10 === 1 && k % 100 !== 11
+    ? t('в {ok} дне из {n}', { ok: fmt(k), n: fmt(n) })
+    : t('в {ok} днях из {n}', { ok: fmt(k), n: fmt(n) })
+}
+const daysOk = (ok: number, n: number) => t('норма выполнена {days}', { days: inDays(ok, n) })
+
+/** Перерыв между звонками: «1 мин 57 с». Не ЧЧ:ММ — перерыв короче минуты бывает. */
+function brk(sec: number | null): string {
+  if (sec == null) return '—'
+  const s = Math.round(sec)
+  const m = Math.floor(s / 60)
+  return m ? t('{m} мин {s} с', { m, s: String(s % 60).padStart(2, '0') }) : t('{s} с', { s })
+}
+
+const pl = (n: number, one: string, few: string, many: string) => plural(Math.round(n || 0), one, few, many, 'crm')
+const short = (full: string) => full.trim().split(/\s+/)[0] || full
+
+// ── даты: ключи «ГГГГ-ММ-ДД» без часового пояса ─────────────────────────────────
+
+const toDate = (iso: string) => new Date(`${iso}T00:00:00Z`)
+const addDays = (iso: string, k: number) => {
+  const d = toDate(iso)
+  d.setUTCDate(d.getUTCDate() + k)
+  return d.toISOString().slice(0, 10)
+}
+/** День недели: понедельник — 0. */
+const wday = (iso: string) => (toDate(iso).getUTCDay() + 6) % 7
+const dd = (iso: string) => iso.slice(8, 10)
+const ddmm = (iso: string) => numericDate(`${iso.slice(8, 10)}.${iso.slice(5, 7)}`, toDate(iso), false, true)
+const ddmmyyyy = (iso: string) =>
+  numericDate(`${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`, toDate(iso), true, true)
+const span2 = (a: string, b: string) => (a === b ? ddmm(a) : `${ddmm(a)}–${ddmm(b)}`)
+const hhmm = (sec: number) => `${String(Math.floor(sec / 3600)).padStart(2, '0')}:${String(Math.floor(sec % 3600 / 60)).padStart(2, '0')}`
+
+const WD = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс']
+const WDN = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье']
+const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь']
+
+// ── план человека на месяц ───────────────────────────────────────────────────────
+
+const pos = (v: number | null | undefined) => (v != null && Number.isFinite(v) && v > 0 ? v : null)
+
+/** «3» или «3–4» → нижняя и верхняя граница. */
+export function parseConduct(s: string | null | undefined): [number, number] | null {
+  const m = /^(\d+)(?:\s*[–-]\s*(\d+))?$/.exec(String(s ?? '').trim())
+  if (!m) return null
+  const lo = Number(m[1])
+  const hi = m[2] ? Number(m[2]) : lo
+  return lo > 0 ? [lo, Math.max(lo, hi)] : null
+}
+
+type Plan = {
+  dials: number | null; talkMin: number | null; hours: number | null; perHour: number
+  dayStart: number; dayEnd: number; h0: number; h1: number; span: number
+  daily: boolean; book: number | null; bookDay: number | null; bookWeek: number | null
+  held: number | null
+  expBook: number | null; conduct: [number, number] | null; salesWeek: number | null; conv: number | null
+  base: number | null; per: number | null; grid: string
+}
+
+function planOf(c: HvPersonCfg): Plan {
+  const dayStart = c.dayStart ?? HV_DEFAULT.dayStart!
+  const dayEnd = c.dayEnd ?? HV_DEFAULT.dayEnd!
+  const h0 = Math.floor(dayStart / 60)
+  const h1 = Math.max(h0, Math.ceil(dayEnd / 60))
+  const daily = c.bookUnit === 'day'
+  const book = pos(c.book)
+  return {
+    dials: pos(c.dials), talkMin: pos(c.talkMin), hours: pos(c.hours),
+    perHour: pos(c.perHour) ?? HV_DEFAULT.perHour!,
+    dayStart, dayEnd, h0, h1, span: h1 - h0,
+    daily, book,
+    bookDay: book == null ? null : daily ? book : book / 5,
+    bookWeek: book == null ? null : daily ? book * 5 : book,
+    held: pos(c.heldPct) == null ? null : c.heldPct! / 100,
+    expBook: pos(c.expBook), conduct: parseConduct(c.conduct), salesWeek: pos(c.salesWeek), conv: pos(c.conv),
+    base: c.base ?? null, per: c.per ?? null, grid: c.grid ?? '',
+  }
+}
+
+// ── день хантера: телефония и WhatsApp вместе ────────────────────────────────────
+
+type Day = {
+  out: number; inAns: number; self: number; err: number
+  official: number; real: number; talks: number; talks60: number
+  sec: number; hr: number[]; t0: number | null; t1: number | null
+  wa: number; waMin: number
+}
+
+const EMPTY_DAY: Day = {
+  out: 0, inAns: 0, self: 0, err: 0, official: 0, real: 0, talks: 0, talks60: 0,
+  sec: 0, hr: [], t0: null, t1: null, wa: 0, waMin: 0,
+}
+
+function daysOf(card: HunterCard | undefined): Map<string, Day> {
+  const out = new Map<string, Day>()
+  for (const d of card?.days ?? []) {
+    const wa = d.waN || 0
+    const waMin = d.waMin || 0
+    out.set(d.date, {
+      out: d.out || 0, inAns: d.inAns || 0, self: d.self || 0, err: d.err || 0,
+      official: (d.official || 0) + wa, real: (d.real || 0) + wa,
+      talks: (d.talks || 0) + (d.waTalks || 0), talks60: (d.talks60 || 0) + (d.waTalks60 || 0),
+      sec: (d.sec ?? (d.talkMin || 0) * 60) + waMin * 60,
+      hr: d.hr ?? [], t0: d.t0 ?? null, t1: d.t1 ?? null, wa, waMin,
+    })
+  }
+  return out
+}
+
+/** Часы с работой и средний перерыв, сек: от первого звонка до последнего ÷ промежутки между исходящими — как лист месяца. */
+function hoursOf(p: Plan, c: Day): [number, number | null] {
+  let n = 0
+  for (let x = p.h0; x < p.h1; x++) if ((c.hr[x] || 0) >= p.perHour) n++
+  const b = c.out > 1 && c.t0 != null && c.t1 != null && c.t1 > c.t0 ? (c.t1 - c.t0) / (c.out - 1) : null
+  return [n, b]
+}
+
+// ── неделя записей и агрегаты хантера ────────────────────────────────────────────
+
+type Week = {
+  label: string; from: string; to: string; ca: string; cb: string
+  done: boolean; works: boolean          // works — хотя бы один его будний день недели в месяце
+  plan: number | null                     // план записей по его дням; null — план не задан или не работал
+  ndays: number; partial: boolean; start: boolean
+  fact: number; held: number; prepay: number
+}
+
+type Stat = {
+  days: number
+  hrsAvg: number; hrsOk: number; brkAvg: number | null
+  offAvg: number; realAvg: number; talkAvg: number
+  offOk: number; talkOk: number
+  offTotal: number; realTotal: number; talkTotal: number
+  weekendDays: number
+  weeks: Week[]
+  bookFact: number; bookPlan: number | null; bookNdays: number; bookHeld: number; bookPrepay: number
+  closed: Week[]
+  bookMonth: number; held: number; prepay: number
+  groups: { talk: number; miss: number; self: number; err: number; wa: number }
+  errN: number; errNums: number; errTop: number; errGap: number | null
+  wa: [number, number]
+  fromZap: boolean
+}
+
+type Person = {
+  name: string                // ФИО — ключ норм, дат и связей
+  short: string
+  card?: HunterCard
+  p: Plan
+  start: string; end: string  // рабочие дни внутри месяца
+  startSet: string | null; endSet: string | null
+  day: Map<string, Day>
+  ev: string[]                // будни, за которые спрашивают норму
+  s: Stat
+  expKey: string | null       // хантер-эксперт: его имя среди экспертов
+}
+
+type Ctx = {
+  r: HunterReport
+  first: string; last: string; today: string
+  weekdays: string[]; wdSet: Set<string>
+  fails: Record<string, string>
+  mk: string; mon: string
+  mgr: boolean
+  hunters: Person[]
+  weeks: { from: string; to: string }[]
+}
+
+function statOf(c: Ctx, h: Omit<Person, 's' | 'ev'>): { s: Stat; ev: string[] } {
+  const { p, day } = h
+  const ev = c.weekdays.filter(d => d < c.today && h.start <= d && d <= h.end)
+  const get = (d: string) => day.get(d) ?? EMPTY_DAY
+  const off = ev.map(d => get(d).official)
+  const real = ev.map(d => get(d).real)
+  const talk = ev.map(d => get(d).sec / 60)
+  const hrs = ev.map(d => hoursOf(p, get(d)))
+  const brks = hrs.map(x => x[1]).filter((x): x is number => x != null)
+  const sum = (a: number[]) => a.reduce((x, y) => x + y, 0)
+  const avg = (a: number[]) => (a.length ? sum(a) / a.length : 0)
+  const all = [...day.entries()].filter(([d]) => d >= c.first && d <= c.last)
+
+  const v2h = c.r.v2?.hunters[h.name]
+  const weeks: Week[] = c.weeks.map((w, i) => {
+    const wd5 = [0, 1, 2, 3, 4].map(k => addDays(w.from, k))
+    const full = wd5.filter(x => c.first <= x && x <= c.last)
+    const work = full.filter(x => h.start <= x && x <= h.end)
+    const ca = w.from > c.first ? w.from : c.first
+    const cb = w.to < c.last ? w.to : c.last
+    const ww = v2h?.weeks[i]
+    return {
+      label: span2(ca, cb), from: w.from, to: w.to, ca, cb,
+      done: cb < c.today, works: work.length > 0,
+      plan: work.length && p.bookWeek != null ? p.bookWeek * work.length / 5 : null,
+      ndays: work.length, partial: full.length < 5, start: work.length < full.length,
+      fact: ww?.fact || 0, held: ww?.held || 0, prepay: ww?.prepay || 0,
+    }
+  })
+  const closed = weeks.filter(w => w.done && w.works)
+  const g = h.card?.groups ?? { talk: 0, self: 0, err: 0, miss: 0 }
+  let waTalks = 0, waN = 0, waMin = 0
+  for (const d of h.card?.days ?? []) { waTalks += d.waTalks || 0; waN += d.waN || 0; waMin += d.waMin || 0 }
+  return {
+    ev,
+    s: {
+      days: ev.length,
+      hrsAvg: avg(hrs.map(x => x[0])),
+      hrsOk: p.hours ? hrs.filter(x => x[0] >= p.hours!).length : 0,
+      brkAvg: brks.length ? avg(brks) : null,
+      offAvg: avg(off), realAvg: avg(real), talkAvg: avg(talk),
+      offOk: p.dials ? off.filter(x => x >= p.dials!).length : 0,
+      talkOk: p.talkMin ? talk.filter(x => x >= p.talkMin!).length : 0,
+      offTotal: sum(all.map(([, x]) => x.official)),
+      realTotal: sum(all.map(([, x]) => x.real)),
+      talkTotal: sum(all.map(([, x]) => x.sec)) / 60,
+      weekendDays: all.filter(([d, x]) => !c.wdSet.has(d) && (x.out || x.wa)).length,
+      weeks,
+      bookFact: sum(closed.map(w => w.fact)),
+      bookPlan: p.bookWeek == null ? null : sum(closed.map(w => w.plan || 0)),
+      bookNdays: sum(closed.map(w => w.ndays)),
+      bookHeld: sum(closed.map(w => w.held)),
+      bookPrepay: sum(closed.map(w => w.prepay)),
+      closed,
+      bookMonth: v2h?.month.booked || 0, held: v2h?.month.held || 0, prepay: v2h?.month.prepay || 0,
+      groups: { talk: g.talk + waTalks, miss: g.miss + Math.max(0, waN - waTalks), self: g.self, err: g.err, wa: waN },
+      errN: g.err, errNums: h.card?.errNums || 0, errTop: h.card?.errTop || 0, errGap: h.card?.errGapSec ?? null,
+      wa: h.card?.wa ? [h.card.wa.count, h.card.wa.minutes] : [waN, waMin],
+      fromZap: !!v2h?.fromZap,
+    },
+  }
+}
+
+function buildCtx(r: HunterReport, today: string): Ctx {
+  const days = r.days ?? []
+  const first = days[0] ?? `${r.monthKey}-01`
+  const last = days[days.length - 1] ?? first
+  const weekdays = r.weekdays ?? []
+  const mk = r.monthKey
+  const m = Number(mk.slice(5, 7))
+  const c: Ctx = {
+    r, first, last, today, weekdays, wdSet: new Set(weekdays),
+    fails: Object.fromEntries(Object.entries(r.exceptDays ?? {}).filter(([d]) => d >= first && d <= last)),
+    mk, mon: t(MONTHS[m - 1] ?? ''),
+    mgr: !!r.access?.mgr,
+    hunters: [],
+    weeks: r.v2?.weeks ?? [],
+  }
+  const experts = Object.keys(r.v2?.experts ?? {})
+  for (const { name } of r.roster ?? []) {
+    if (!worksInMonth(r.cfg, name, first, last)) continue
+    const card = (r.hunters ?? []).find(h => h.name === name)
+    const p = planOf(resolvePerson(r.cfg, mk, name, normFallback(card?.norm)))
+    const dt = r.cfg?.dates[name]
+    const startSet = dt?.start || null
+    const endSet = dt?.end || null
+    const sh = card?.short || short(name)
+    const base = {
+      name, short: sh, card, p,
+      start: startSet && startSet > first ? startSet : first,
+      end: endSet && endSet < last ? endSet : last,
+      startSet, endSet,
+      day: daysOf(card),
+      expKey: experts.includes(short(name)) ? short(name) : null,
+    }
+    c.hunters.push({ ...base, ...statOf(c, base) })
+  }
+  return c
+}
+
+// ── «План и факт за месяц»: карточка на хантера ──────────────────────────────────
+
+const nbsp = (n: number, one: string, few: string, many: string) => `${fmt(n)} ${pl(n, one, few, many)}`
+
+function monthLine(fact: string, plan: string | null, p: number | null): string {
+  return `<span>${t('За месяц, с выходными:')}</span><span class="nw"><b>${fact}</b>${plan == null ? '' : ` / ${plan} ${mark(p)}`}</span>`
+}
+
+function card(c: Ctx, h: Person): string {
+  const { s, p } = h
+  const nd = s.days
+  const tags: string[] = []
+  if (h.startSet && h.startSet >= c.first && h.startSet <= c.last) tags.push(t('с {date}', { date: ddmm(h.startSet) }))
+  if (h.endSet && h.endSet >= c.first && h.endSet <= c.last) tags.push(t('по {date}', { date: ddmm(h.endSet) }))
+  if (h.expKey) tags.push(t('хантер и эксперт'))
+  if (s.weekendDays) tags.push(t('звонки в выходные: {n}', { n: nbsp(s.weekendDays, 'день', 'дня', 'дней') }))
+  const tagH = tags.map(x => `<span class="tag">${esc(x)}</span>`).join('')
+  const [wn, wm] = s.wa
+
+  const mplan = p.dials ? p.dials * nd || 1 : null
+  const dials = metric(t('В среднем наборов в будний день'), fmt(s.offAvg), p.dials ? fmt(p.dials) : null,
+    p.dials ? s.offAvg / p.dials : null, [
+      ...(p.dials ? [daysOk(s.offOk, nd)] : []),
+      t('из них дошли до телефона клиента: {n} в день', { n: fmt(s.realAvg) }),
+      monthLine(fmt(s.offTotal), mplan == null ? null : fmt(mplan), mplan ? s.offTotal / mplan : null),
+      ...(wn ? [t('в том числе по WhatsApp: {n}', { n: nbsp(wn, 'звонок', 'звонка', 'звонков') })] : []),
+    ])
+
+  const tplan = p.talkMin ? p.talkMin * nd || 1 : null
+  const talk = metric(t('Средняя длительность разговоров в день'), hm(s.talkAvg), p.talkMin ? hm(p.talkMin) : null,
+    p.talkMin ? s.talkAvg / p.talkMin : null, [
+      ...(p.talkMin ? [daysOk(s.talkOk, nd)] : []),
+      monthLine(hm(s.talkTotal), tplan == null ? null : hm(tplan), tplan ? s.talkTotal / tplan : null),
+      ...(wn ? [t('в том числе по WhatsApp: {time}', { time: hm(wm) })] : []),
+    ])
+
+  const hn = [t('перерыв между звонками в среднем: {brk}, справочно', { brk: brk(s.brkAvg) })]
+  const hoursLabel = t('В среднем часов с работой в будний день')
+  const hours = p.hours
+    ? metric(hoursLabel, fmt(s.hrsAvg), t('{n} из {span}', { n: num1(p.hours), span: p.span }), s.hrsAvg / p.hours,
+      [daysOk(s.hrsOk, nd), ...hn])
+    : `<div class="m"><div class="m-l">${esc(hoursLabel)}</div><div class="m-v"><b>${fmt(s.hrsAvg)}</b>`
+      + `<span class="m-p">${t('из {span} · норма не задана', { span: p.span })}</span></div>`
+      + hn.map(x => `<div class="m-n">${x}</div>`).join('') + '</div>'
+
+  const wl = s.closed
+  const period = wl.length ? span2(wl[0].ca, wl[wl.length - 1].cb) : ''
+  let pnote: string
+  if (p.book == null) pnote = t('план записей не задан')
+  else if (p.daily) pnote = t('план {n} в будний день × {days}', { n: num1(p.bookDay!), days: nbsp(s.bookNdays, 'день', 'дня', 'дней') })
+  else {
+    pnote = t('план {n} в неделю', { n: num1(p.bookWeek!) })
+    if (s.weeks.some(w => w.done && w.start && w.plan)) pnote += t(', первая неделя — по дням с выхода')
+  }
+  const bf = s.bookFact
+  const bpl = s.bookPlan
+  const book = metric(t('Записи на консультацию'), fmt(bf), bpl == null ? null : fmt(bpl), bpl ? bf / bpl : bpl == null ? null : 0,
+    [pnote], `${nbsp(wl.length, 'закрытая неделя', 'закрытые недели', 'закрытых недель')}${period ? `, ${period}` : ''}`)
+
+  const hd = s.bookHeld
+  const pp = s.bookPrepay
+  const rate = bf ? hd / bf : 0
+  const conv = hd ? pp / hd : 0
+  const HELD = p.held
+  const fun = `<div class="fun" aria-label="${esc(t('Сколько записанных пришли на консультацию'))}">`
+    + `<div class="fun-t">${t('Сколько записанных пришли')}<small>${t('те же закрытые недели')}</small></div>`
+    + `<div class="fs"><div class="fs-top"><span>${t('Записали')}</span><b>${fmt(bf)}</b></div>`
+    + '<div class="fb"><i style="width:100%"></i></div></div>'
+    + `<div class="fs"><div class="fs-top"><span>${t('Пришли')}</span>`
+    + `<span class="nw"><b>${fmt(hd)}</b> · ${mark(HELD ? rate / HELD : null, rate, true)}</span></div>`
+    + `<div class="fb"><i style="width:${(rate * 100).toFixed(1)}%"></i>${HELD ? `<u style="left:${(HELD * 100).toFixed(0)}%"></u>` : ''}</div>`
+    + `<div class="fs-n">${HELD
+      ? t('доходимость: какая часть записанных пришла; норма {pct} — черта на полосе', { pct: pct(HELD) })
+      : t('доходимость: какая часть записанных пришла; норма не задана')}</div></div>`
+    + `<div class="fs"><div class="fs-top"><span>${t('Внесли предоплату')}</span><span><b>${fmt(pp)}</b> · ${pct(conv)}</span></div>`
+    + `<div class="fb"><i style="width:${(bf ? pp / bf * 100 : 0).toFixed(1)}%"></i></div>`
+    + `<div class="fs-n">${t('из пришедших; продаёт эксперт, хантеру не в норму')}</div></div></div>`
+  return `<article class="card"><div class="card-h"><h3>${esc(h.short)}</h3><div class="tags">${tagH}</div></div>`
+    + `${dials}${talk}${hours}${book}${fun}</article>`
+}
+
+// ── наборы, разговор и часы по дням: клетки-плитки ───────────────────────────────
+
+type Kind = 'dials' | 'talk' | 'hours'
+
+// причина дня сбоя: в листе месяца её могут не написать, тогда просто «сбой телефонии»
+// «А и Б», «А, Б и В»
+const andList = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')}${t(' и ')}${xs[xs.length - 1]}`)
+const failWhy = (w: string) => w.trim().replace(/\.+$/, '') || t('сбой телефонии')
+
+const why = (s: string) => {
+  const x = s.trim().replace(/\.+$/, '')
+  return x.charAt(0).toUpperCase() + x.slice(1)
+}
+
+function heat(c: Ctx, kind: Kind): string {
+  const cols = c.weekdays
+  const th = cols.map(d => {
+    const f = c.fails[d]
+    const cls = [f != null ? 'fail' : '', d >= c.today ? 'now' : ''].filter(Boolean).join(' ')
+    const tip = f != null
+      ? ` data-tip="${esc(t('{date} — {why}. День остаётся в плане: недобор хантер добирает в другие дни.', { date: ddmm(d), why: failWhy(f) }))}"`
+      : ''
+    return `<th class="${cls}"${tip}>${f != null ? `<em>${t('сбой')}</em>` : ''}${t(WD[wday(d)])}<br>${dd(d)}</th>`
+  })
+  th.push(`<th class="avgh">${t('Среднее')}<br>${t('за будний день')}</th>`)
+  const body = c.hunters.map(h => {
+    const { p, s } = h
+    const goal = kind === 'dials' ? p.dials : kind === 'talk' ? p.talkMin : p.hours
+    const who = esc(h.short)
+    const cells = cols.map(d => {
+      const x = h.day.get(d) ?? EMPTY_DAY
+      const f = c.fails[d]
+      const fail = f != null ? ' fail' : ''
+      if (d < h.start) return `<td class="c off" data-tip="${esc(t('{who}, {date}: ещё не работал(-а)', { who: h.short, date: ddmm(d) }))}">·</td>`
+      if (d > h.end) return `<td class="c off" data-tip="${esc(t('{who}, {date}: уже не работает', { who: h.short, date: ddmm(d) }))}">·</td>`
+      if (d >= c.today) return `<td class="c now" data-tip="${esc(t('{who}, {date}: день ещё не прошёл', { who: h.short, date: ddmm(d) }))}"></td>`
+      const waT = x.wa
+        ? ' ' + (x.waMin
+          ? t('Из них по WhatsApp — {n}, разговор {time}.', { n: nbsp(x.wa, 'звонок', 'звонка', 'звонков'), time: hm(x.waMin) })
+          : t('Из них по WhatsApp — {n}.', { n: nbsp(x.wa, 'звонок', 'звонка', 'звонков') }))
+        : ''
+      const at = { who: h.short, date: ddmm(d) }
+      let v: number, txt: string, tip: string
+      if (kind === 'dials') {
+        v = x.official
+        txt = `<b>${fmt(v)}</b><small>${fmt(x.real)}</small>`
+        tip = (goal
+          ? t('{who}, {date}: зачтено {v} из плана {goal}.', { ...at, v: fmt(v), goal: fmt(goal) })
+          : t('{who}, {date}: зачтено {v}, норма не задана.', { ...at, v: fmt(v) }))
+          + ' ' + t('Исходящих по телефонии {out}, принято входящих {inAns}, сброшено до ответа {self}, не дошли до клиента из-за связи {err}.',
+            { out: fmt(x.out), inAns: fmt(x.inAns), self: fmt(x.self), err: fmt(x.err) })
+          + waT + ' ' + t('Дошли до телефона клиента — {real}. Разговоров {talks}.', { real: fmt(x.real), talks: fmt(x.talks) })
+      } else if (kind === 'talk') {
+        v = x.sec / 60
+        txt = `<b>${hm(v)}</b>`
+        tip = (goal
+          ? t('{who}, {date}: разговор {v} из плана {goal};', { ...at, v: hm(v), goal: hm(goal) })
+          : t('{who}, {date}: разговор {v}, норма не задана;', { ...at, v: hm(v) }))
+          + ' ' + t('разговоров {n}, из них дольше минуты {n60}.', { n: fmt(x.talks), n60: fmt(x.talks60) }) + waT
+      } else {
+        const [n, b] = hoursOf(p, x)
+        v = n
+        const hrs: number[] = []
+        for (let k = p.h0; k < p.h1; k++) if ((x.hr[k] || 0) >= p.perHour) hrs.push(k)
+        txt = `<b>${fmt(v)}</b>`
+        tip = t('{who}, {date}: часов с работой {v} из {span}', { ...at, v, span: p.span })
+          + (goal ? t(', норма {goal}', { goal: num1(goal) }) : t(', норма не задана')) + '. '
+          + (hrs.length
+            ? t('Засчитаны часы: {list}.', { list: hrs.map(k => `${k}:00`).join(', ') }) + ' '
+            : t('Ни в одном часе не набралось {n} наборов.', { n: p.perHour }) + ' ')
+          + (x.t1 != null && x.t0 != null
+            ? t('Первый звонок {t0}, последний {t1}, перерыв между звонками в среднем {brk}.', { t0: hhmm(x.t0), t1: hhmm(x.t1), brk: brk(b) })
+            : t('Звонков не было.'))
+      }
+      if (f != null) tip += ' ' + t('{why} — день всё равно в плане.', { why: why(f) })
+      const st = goal ? status(v / goal)[0] : 'plain'
+      return `<td class="c ${st}${fail}" data-tip="${esc(tip)}">${txt}</td>`
+    })
+    let avg: number, ok: number, num: string
+    if (kind === 'dials') { avg = s.offAvg; ok = s.offOk; num = `<b>${fmt(avg)}</b><small>${fmt(s.realAvg)}</small>` }
+    else if (kind === 'talk') { avg = s.talkAvg; ok = s.talkOk; num = `<b>${hm(avg)}</b>` }
+    else { avg = s.hrsAvg; ok = s.hrsOk; num = `<b>${fmt(avg)}</b>` }
+    const nd = s.days
+    const brkT = kind === 'hours'
+      ? `<span class="av-b" data-tip="${esc(t('{who}: средний перерыв между звонками за будний день — {brk}. Справочный, цветом не оценивается.', { who: h.short, brk: brk(s.brkAvg) }))}">${t('перерыв')}<b>${brk(s.brkAvg)}</b></span>`
+      : ''
+    if (goal) {
+      const [ast, aic] = status(avg / goal)
+      cells.push(`<td class="avg" data-tip="${esc(t('{who}: в среднем за {days} — {pct} нормы', { who: h.short, days: nbsp(nd, 'будний день', 'будних дня', 'будних дней'), pct: pct(avg / goal) }))}">`
+        + `<div class="av"><span class="av-m c ${ast}"><span class="av-n">${num}</span><span class="av-s">`
+        + `<span class="st ${ast}" aria-hidden="true">${aic}</span><span>${t('норма выполнена')}<br>${inDays(ok, nd)}</span>`
+        + `</span></span>${brkT}</div></td>`)
+    } else {
+      cells.push(`<td class="avg"><div class="av"><span class="av-m c plain"><span class="av-n">${num}</span>`
+        + `<span class="av-s"><span>${t('норма')}<br>${t('не задана')}</span></span></span>${brkT}</div></td>`)
+    }
+    const goalTxt = goal == null ? '' : kind === 'dials' ? fmt(goal) : kind === 'talk' ? hm(goal) : t('{n} из {span}', { n: num1(goal), span: p.span })
+    return `<tr><th class="who">${who}<small>${goal ? t('норма {goal}', { goal: goalTxt }) : t('без нормы')}</small></th>${cells.join('')}</tr>`
+  })
+  const colg = `<colgroup><col class="cw">${'<col>'.repeat(cols.length)}<col class="ca"></colgroup>`
+  return `<div class="scroll"><table class="heat days" style="--n:${cols.length}">${colg}<thead><tr><th class="who"></th>${th.join('')}</tr></thead>`
+    + `<tbody>${body.join('')}</tbody></table></div>`
+}
+
+function heatLegend(c: Ctx, kind: Kind): string {
+  const items: [St, string, string][] = [['ok', '✓', t('норма выполнена')], ['warn', '!', t('80–99% нормы')], ['bad', '✕', t('меньше 80%')]]
+  let lg = items.map(([k, i, x]) => `<span><span class="sw ${k}"><span class="st ${k}">${i}</span></span>${x}</span>`).join('')
+  lg += `<span><span class="sw off">·</span>${t('ещё не работал(-а)')}</span>`
+  lg += `<span><span class="sw fail"></span>${t('сбой телефонии, день остаётся в плане')}</span>`
+  const s0 = c.hunters[0]?.s
+  let extra = ''
+  if (kind === 'dials') {
+    extra = `<p class="cellkey"><span class="ck"><b>${fmt(s0?.offAvg ?? 0)}</b><small>${fmt(s0?.realAvg ?? 0)}</small></span>`
+      + t('В клетке сверху — наборы, зачтённые в план, вместе со звонками по WhatsApp. Снизу серым — сколько из них дошли до телефона клиента: без звонков, оборванных ошибкой связи. 0 — таких наборов не было.')
+      + '</p>'
+  }
+  if (kind === 'hours') {
+    const h0 = HV_DEFAULT.dayStart! / 60
+    const h1 = HV_DEFAULT.dayEnd! / 60
+    extra = `<p class="cellkey"><span class="ck brk">${t('перерыв')}<b>${brk(s0?.brkAvg ?? null)}</b></span>`
+      + t('Час с работой — час с {h0}:00 до {h1}:00, в котором не меньше {n} наборов. Мало часов при выполненной норме наборов значит, что наборы сделаны рывком, а остальное время простой. Перерыв — от первого звонка до последнего, делённое на число промежутков между исходящими; показан серой плиткой справа от «Среднего»: он справочный, цветом не оценивается.',
+        { h0, h1, n: HV_DEFAULT.perHour! })
+      + '</p>'
+  }
+  return `<div class="hl">${lg}</div>${extra}`
+}
+
+// ── записи по неделям: две строки на человека ────────────────────────────────────
+
+function heldCell(p: Plan, r: number): [string, string] {
+  return p.held ? status(r / p.held) as [string, string] : ['plain', '']
+}
+
+function weeksTable(c: Ctx): string {
+  const W = c.weeks.length
+  const wth = c.weeks.map(w => {
+    const ca = w.from > c.first ? w.from : c.first
+    const cb = w.to < c.last ? w.to : c.last
+    const full = [0, 1, 2, 3, 4].map(k => addDays(w.from, k)).filter(x => c.first <= x && x <= c.last).length
+    const done = cb < c.today
+    const sub = full < 5
+      ? `<small>${done ? '' : `${t('идёт')} · `}${t('в месяце {n}', { n: nbsp(full, 'будний день', 'будних дня', 'будних дней') })}</small>`
+      : done ? '' : `<small>${t('идёт')}</small>`
+    return `<th>${span2(ca, cb)}${sub}</th>`
+  }).join('')
+  const rows = c.hunters.map(h => {
+    const { s, p } = h
+    const who = h.short
+    const r1: string[] = []
+    const r2: string[] = []
+    for (const w of s.weeks) {
+      if (!w.works) {
+        const gone = w.ca > h.end
+        const txt = gone ? t('уже не работает') : t('ещё не работал(-а)')
+        r1.push(`<td class="c off" data-tip="${esc(gone ? t('{who}: в эту неделю уже не работает', { who }) : t('{who}: в эту неделю ещё не работал(-а)', { who }))}">${txt}</td>`)
+        r2.push('<td class="c off"></td>')
+        continue
+      }
+      const at = { who, week: w.label }
+      if (w.plan == null) {
+        r1.push(`<td class="c ${w.done ? 'plain' : 'now'}" data-tip="${esc(t('{who}, {week}: записали {n}, план записей не задан', { ...at, n: fmt(w.fact) }))}">`
+          + `<b>${fmt(w.fact)}</b>${w.done ? '' : `<span class="pc">${t('идёт')}</span>`}</td>`)
+      } else {
+        const wp = w.plan ? w.fact / w.plan : 0
+        const cut = w.start ? t(' · план урезан по дням с выхода') : w.partial ? t(' · неделя на стыке месяцев') : ''
+        if (w.done) {
+          r1.push(`<td class="c ${status(wp)[0]}" data-tip="${esc(t('{who}, {week}: записали {n} из плана {plan}', { ...at, n: fmt(w.fact), plan: fmt(w.plan) }) + cut)}">`
+            + `<b>${fmt(w.fact)}</b><span class="of">/ ${fmt(w.plan)}</span>${mark(wp)}</td>`)
+        } else {
+          r1.push(`<td class="c now" data-tip="${esc(t('{who}, {week}: неделя идёт, пока записали {n}', { ...at, n: fmt(w.fact) }))}">`
+            + `<b>${fmt(w.fact)}</b><span class="of">/ ${fmt(w.plan)}</span><span class="pc">${t('идёт')}</span></td>`)
+        }
+      }
+      if (!w.fact) {
+        r2.push(`<td class="c na" data-tip="${esc(t('Записей нет — доходимость не считается'))}"><b>—</b><small>${t('записей нет')}</small></td>`)
+        continue
+      }
+      const r = w.held / w.fact
+      const tip = t('{who}, {week}: пришли {held} из {n} записанных — {pct}', { ...at, held: fmt(w.held), n: fmt(w.fact), pct: pct(r) })
+        + (p.held ? t(', норма {pct}', { pct: pct(p.held) }) : t(', норма не задана'))
+      const of = `<small>${t('{held} из {n}', { held: fmt(w.held), n: fmt(w.fact) })}</small>`
+      if (w.done) {
+        const [st, ic] = heldCell(p, r)
+        r2.push(`<td class="c ${st}" data-tip="${esc(tip)}"><b class="big">${ic ? `<span class="st ${st}" aria-hidden="true">${ic}</span>` : ''}${pct(r)}</b>${of}</td>`)
+      } else {
+        r2.push(`<td class="c now" data-tip="${esc(tip + t(' · неделя идёт, консультации ещё будут'))}"><b class="big">${pct(r)}</b>${of}</td>`)
+      }
+    }
+    const bf = s.bookFact
+    const bpl = s.bookPlan
+    if (bpl == null) r1.push(`<td class="c tot plain"><b>${fmt(bf)}</b></td>`)
+    else {
+      const bp = bpl ? bf / bpl : 0
+      r1.push(`<td class="c tot ${status(bp)[0]}"><b>${fmt(bf)}</b><span class="of">/ ${fmt(bpl)}</span>${mark(bp)}</td>`)
+    }
+    if (bf) {
+      const r = s.bookHeld / bf
+      const [st, ic] = heldCell(p, r)
+      r2.push(`<td class="c tot ${st}"><b class="big">${ic ? `<span class="st ${st}" aria-hidden="true">${ic}</span>` : ''}${pct(r)}</b>`
+        + `<small>${t('{held} из {n}', { held: fmt(s.bookHeld), n: fmt(bf) })}</small></td>`)
+    } else {
+      r2.push(`<td class="c tot na"><b>—</b><small>${t('записей нет')}</small></td>`)
+    }
+    const plab = p.book == null ? t('план не задан')
+      : p.daily ? t('план {n} в будний день', { n: num1(p.bookDay!) }) : t('план {n} в неделю', { n: num1(p.bookWeek!) })
+    const hl = p.held ? t('доходимость, норма {pct}', { pct: pct(p.held) }) : t('доходимость, норма не задана')
+    return `<tr class="r1"><th class="who" rowspan="2">${esc(who)}</th><th class="rl">${t('Записали')}<small>${plab}</small></th>`
+      + `${r1.join('')}</tr><tr class="r2"><th class="rl">${t('Пришли')}<small>${hl}</small></th>`
+      + `${r2.join('')}</tr><tr class="gap"><td colspan="${W + 3}"></td></tr>`
+  }).join('')
+  return `<div class="scroll"><table class="wk" style="--n:${W}"><colgroup><col class="cw"><col class="cr">${'<col>'.repeat(W)}<col class="ct"></colgroup>`
+    + `<thead><tr><th class="who"></th><th></th>${wth}<th class="toth">${t('Итого')}<small>${t('закрытые недели')}</small></th></tr></thead>`
+    + `<tbody>${rows}</tbody></table></div>`
+}
+
+// ── из чего состоят наборы ───────────────────────────────────────────────────────
+
+type SegKey = 'talk' | 'miss' | 'self' | 'err'
+
+function stacks(c: Ctx): { stacks: string; legend: string; errs: string } {
+  const SEG: [SegKey, string, string, string][] = [
+    ['talk', t('Разговор'), 'var(--seg-talk)', t('клиент ответил')],
+    ['miss', t('Не ответили'), 'var(--seg-miss)', t('гудки без ответа, отклонили, номера нет')],
+    ['self', t('Сброшено до ответа'), 'var(--seg-self)', t('звонок закончен до ответа клиента, в наборы не идёт')],
+    ['err', t('Не дошли до клиента'), 'var(--seg-err)', t('ошибка связи или запрет оператора; в наборы идёт')],
+  ]
+  const rows = c.hunters.map(h => {
+    const g = h.s.groups
+    const sum = g.talk + g.miss + g.self + g.err
+    const tot = sum || 1
+    const who = h.short
+    const segs = SEG.filter(([k]) => g[k]).map(([k, name, col]) =>
+      `<div class="seg" style="flex:${g[k]} 0 0;background:${col}" `
+      + `data-tip="${esc(t('{who}: {name} — {n} из {tot} звонков, {pct}', { who, name, n: fmt(g[k]), tot: fmt(tot), pct: pct(g[k] / tot) }))}"></div>`).join('')
+    const parts = SEG.map(([k, name, col]) =>
+      `<span class="sp"><span class="sp-n"><i style="background:${col}"></i>${esc(name)}</span>`
+      + `<span class="sp-v"><b>${pct(g[k] / tot)}</b><small>${fmt(g[k])}</small></span></span>`).join('')
+    const total = g.wa
+      ? t('{n}, из них {wa} по WhatsApp', { n: nbsp(sum, 'звонок', 'звонка', 'звонков'), wa: fmt(g.wa) })
+      : nbsp(sum, 'звонок', 'звонка', 'звонков')
+    const aria = `${who}: ${SEG.map(([k, name]) => `${name} ${pct(g[k] / tot)}`).join(', ')}`
+    return `<div class="srow"><div class="sname">${esc(who)}<small>${total}</small></div>`
+      + `<div class="sbody"><div class="stack" role="img" aria-label="${esc(aria)}">${segs}</div><div class="sparts">${parts}</div></div></div>`
+  }).join('')
+  const legend = SEG.map(([, n, col, d]) => `<span class="lg"><span class="lg-n"><i style="background:${col}"></i><b>${n}</b></span>${d}</span>`).join('')
+  const errs = c.hunters.filter(h => h.s.errN >= 200).map(h => {
+    const s = h.s
+    const gap = s.errGap == null ? ''
+      : t(', между ними в среднем {gap}', { gap: nbsp(s.errGap, 'секунда', 'секунды', 'секунд') })
+    return `<li><b>${esc(h.short)}</b>: `
+      + t('{n} не дошли до клиента из-за связи на {nums}, до {top} на один номер{gap}.', {
+        n: nbsp(s.errN, 'набор', 'набора', 'наборов'), nums: nbsp(s.errNums, 'номер', 'номера', 'номеров'),
+        top: `${fmt(s.errTop)} ${pl(s.errTop, 'набора', 'наборов', 'наборов')}`, gap,
+      })
+      + ' ' + t('В план они идут: зачтено {off}, до телефона клиента дошли {real}.', { off: fmt(s.offTotal), real: fmt(s.realTotal) })
+      + '</li>'
+  }).join('')
+  return { stacks: rows, legend, errs }
+}
+
+// ── хантер-эксперт: сам звонит и сам проводит консультации ────────────────────────
+
+const sumDays = (m: Record<string, number> | undefined, days: string[]) => days.reduce((a, d) => a + (m?.[d] || 0), 0)
+const conductTxt = (cd: [number, number] | null) => (cd ? (cd[0] === cd[1] ? String(cd[0]) : `${cd[0]}–${cd[1]}`) : null)
+
+/** Ключ плана записей для подписей и перекраски: план бывает недельным и дневным. */
+const bookKey = (p: Plan) => (p.daily ? 'book_day' : 'book_week')
+
+function expertBlock(c: Ctx): string {
+  const own = c.hunters.find(h => h.expKey)
+  const X = c.r.v2?.experts
+  if (!own || !X) return ''
+  const ownX = own.expKey!
+  const EXP = [ownX, ...Object.keys(X).filter(x => x !== ownX)]
+  const other = EXP.slice(1)
+  const pk = (x: string) => (x === ownX ? own.name : x)
+  const xplans = new Map(EXP.map(x => [x, x === ownX ? own.p : planOf(resolvePerson(c.r.cfg, c.mk, x, {}))]))
+  const xp = (x: string) => xplans.get(x)!
+  const { s, p } = own
+  const allDays = c.r.days ?? []
+  const mdays = allDays.filter(d => d <= c.today)
+
+  // продажи по дню оплаты: воскресенье — к своей неделе пн–сб
+  const salesWeek = (x: string, i: number) => {
+    const w = c.weeks[i]
+    if (!w) return 0
+    return allDays.filter(d => c.weeks.findIndex(v => v.from <= d && d <= addDays(v.to, 1)) === i)
+      .reduce((a, d) => a + (X[x]?.sales[d] || 0), 0)
+  }
+  const salesTotal = (x: string) => sumDays(X[x]?.sales, allDays)
+  const conv = new Map(EXP.map(x => [x, [salesTotal(x), sumDays(X[x]?.held, mdays)] as [number, number]]))
+  const [cpp, ch] = conv.get(ownX)!
+
+  const convTd = (x: string, pp: number, gh: number, closed: boolean, tip: string, extra = '') => {
+    const cn = (xp(x).conv || 0) / 100
+    if (!gh) return `<td class="c plain${extra} conv"><b>—</b></td>`
+    const r = pp / gh
+    const cls = !closed ? 'now' : cn ? status(r / cn)[0] : 'plain'
+    const live = closed ? ` data-x="${esc(pk(x))}" data-k="conv" data-v="${r.toFixed(6)}" data-n="1"` : ''
+    return `<td class="c ${cls}${extra} conv"${live} data-tip="${esc(tip)}"><b>${pct(r)}</b><small>${t('{a} из {b}', { a: fmt(pp), b: fmt(gh) })}</small></td>`
+  }
+  const wdays = (i: number) => {
+    const w = c.weeks[i]
+    return [0, 1, 2, 3, 4, 5].map(k => addDays(w.from, k)).filter(d => c.first <= d && d <= c.last)
+  }
+
+  const ev = own.ev
+  const nd = ev.length
+  const doneDays = ev.map(d => X[ownX]?.done[d] || 0)
+  const doneSum = doneDays.reduce((a, b) => a + b, 0)
+  const doneWeeks = s.weeks.map((w, i) => [w, i] as const).filter(([w]) => w.done)
+  const sales = doneWeeks.reduce((a, [, i]) => a + salesWeek(ownX, i), 0)
+  const sweeks = doneWeeks.reduce((a, [w]) => a + w.ndays, 0) / 5
+  const cnorm = (p.conv || 0) / 100
+  const crate = ch ? cpp / ch : 0
+  const bdays = s.bookNdays
+  const toOther = other.map(x => [x, c.r.v2?.bookedTo[ownX]?.[x] || 0] as const)
+  const cd = p.conduct
+  const sw = p.salesWeek
+
+  type Tile = [string, string, string, number | null, string]
+  const tiles: Tile[] = [
+    [t('Наборов в день'), fmt(s.offAvg), p.dials ? t('план {n}', { n: fmt(p.dials) }) : t('план не задан'),
+      p.dials ? s.offAvg / p.dials : null, p.dials ? daysOk(s.offOk, nd) : ''],
+    [t('Разговора в день'), hm(s.talkAvg), p.talkMin ? t('план {n}', { n: hm(p.talkMin) }) : t('план не задан'),
+      p.talkMin ? s.talkAvg / p.talkMin : null, p.talkMin ? daysOk(s.talkOk, nd) : ''],
+    [t('Назначил(-а) в будний день'), fmt(bdays ? s.bookFact / bdays : 0),
+      p.bookDay != null ? t('план {n}', { n: num1(p.bookDay) }) : t('план не задан'),
+      s.bookPlan ? s.bookFact / s.bookPlan : null,
+      (s.bookPlan != null
+        ? t('за закрытые недели: {f} из плана {p}', { f: fmt(s.bookFact), p: fmt(s.bookPlan) })
+        : t('за закрытые недели: {f}', { f: fmt(s.bookFact) }))
+      + t('; за месяц — {n}', { n: fmt(s.bookMonth) })
+      + (toOther.length ? t(', из них к другим экспертам: {list}', { list: toOther.map(([x, n]) => `${x} — ${fmt(n)}`).join(', ') }) : '')],
+    [t('Проведено в день'), fmt(nd ? doneSum / nd : 0), cd ? t('план {n}', { n: conductTxt(cd)! }) : t('план не задан'),
+      cd && nd ? doneSum / nd / cd[0] : null,
+      cd
+        ? t('за {days}: {sum} из плана {plan}; от {lo} в день — {k} из {n}', {
+          days: nbsp(nd, 'будний день', 'будних дня', 'будних дней'), sum: fmt(doneSum), plan: fmt(cd[0] * nd), lo: cd[0],
+          k: fmt(doneDays.filter(x => x >= cd[0]).length), n: nbsp(nd, 'дня', 'дней', 'дней'),
+        })
+        : t('за {days}: {sum}', { days: nbsp(nd, 'будний день', 'будних дня', 'будних дней'), sum: fmt(doneSum) })],
+    [t('Продажи в среднем за неделю'), fmt(sweeks ? sales / sweeks : 0), sw ? t('план {n}', { n: fmt(sw) }) : t('план не задан'),
+      sw ? (sweeks ? sales / sweeks / sw : 0) : null,
+      sw
+        ? t('оплаты по дню, когда пришли деньги, за закрытые недели: {n} из плана {plan}', { n: fmt(sales), plan: fmt(sw * sweeks) })
+        : t('оплаты по дню, когда пришли деньги, за закрытые недели: {n}', { n: fmt(sales) })],
+    [t('Конверсия в продажу'), pct(crate), cnorm ? t('норма {pct}', { pct: pct(cnorm) }) : t('норма не задана'),
+      cnorm ? crate / cnorm : null,
+      t('за месяц {n} на {h} проведённых', { n: nbsp(cpp, 'оплата', 'оплаты', 'оплат'), h: fmt(ch) })
+      + (sw && cd ? t('; для {sw} продаж в неделю нужно {lo}–{hi}', { sw, lo: pct(sw / (cd[1] * 5)), hi: pct(sw / (cd[0] * 5)) }) : '')
+      + (other.length
+        ? t('; у других экспертов: {list}', { list: other.map(x => { const [a, b] = conv.get(x)!; return `${x} — ${pct(b ? a / b : 0)}` }).join(', ') })
+        : '')],
+  ]
+  const tl = tiles.map(([a, b, cc, pc, n]) =>
+    `<div class="tile"><div class="t-l">${esc(a)}</div><div class="t-v">${esc(b)}</div>`
+    + (pc != null ? `<div class="t-p">${mark(pc)}<span>${esc(cc)}</span></div>` : `<div class="t-p">${esc(cc)}</div>`)
+    + `<div class="t-n">${esc(n)}</div></div>`).join('')
+
+  const tot = new Map(EXP.map(x => [x, { b: 0, h: 0 }]))
+  const rows = s.weeks.map((w, i) => {
+    const wd = wdays(i)
+    const nwd = wd.filter(d => wday(d) < 5 && (w.done || d < c.today)).length
+    const tds: string[] = []
+    for (const x of EXP) {
+      if (tds.length) tds.push('<td class="gs"></td>')
+      const isOwn = x === ownX
+      const gb = isOwn ? w.fact : sumDays(X[x]?.booked, wd)
+      const gh = sumDays(X[x]?.held, wd)
+      const swk = salesWeek(x, i)
+      const tt = tot.get(x)!
+      tt.b += gb; tt.h += gh
+      const q = xp(x)
+      const cell = (v: number, key: string, val: number | null, perday = true) => {
+        const goal = val ? val * (key === 'sales_week' || key === 'book_week' ? nwd / 5 : nwd) : null
+        const cls = !w.done || !nwd ? 'now' : !goal ? 'plain' : status(v / goal)[0]
+        const live = w.done && nwd ? ` data-x="${esc(pk(x))}" data-k="${key}" data-v="${v}" data-n="${nwd}"` : ''
+        const sm = perday && nwd ? `<small>${t('{n} в день', { n: fmt(v / nwd) })}</small>` : ''
+        return `<td class="c ${cls}"${live}><b>${fmt(v)}</b>${sm}</td>`
+      }
+      tds.push(isOwn ? cell(gb, bookKey(q), q.book) : cell(gb, 'book_day', q.expBook))
+      tds.push(cell(gh, 'conduct_day', q.conduct?.[0] ?? null))
+      tds.push(cell(swk, 'sales_week', q.salesWeek, false))
+      tds.push(convTd(x, swk, gh, w.done && nwd > 0,
+        t('{who}, неделя {week}: {n} на {h} проведённых', { who: x, week: w.label, n: nbsp(swk, 'оплата', 'оплаты', 'оплат'), h: fmt(gh) })))
+    }
+    return `<tr><th class="who">${w.label}${w.done ? '' : `<small>${t('идёт')}</small>`}</th>${tds.join('')}</tr>`
+  })
+  const ttd: string[] = []
+  for (const x of EXP) {
+    if (ttd.length) ttd.push('<td class="gs"></td>')
+    const tt = tot.get(x)!
+    const st = salesTotal(x)
+    ttd.push(`<td class="c plain tot"><b>${fmt(tt.b)}</b></td>`, `<td class="c plain tot"><b>${fmt(tt.h)}</b></td>`,
+      `<td class="c plain tot"><b>${fmt(st)}</b></td>`,
+      convTd(x, st, tt.h, true, t('{who}, за месяц: {n} на {h} проведённых', { who: x, n: nbsp(st, 'оплата', 'оплаты', 'оплат'), h: fmt(tt.h) }), ' tot'))
+  }
+  rows.push(`<tr class="totrow"><th class="who">${t('За месяц')}</th>${ttd.join('')}</tr>`)
+
+  const edit = c.mgr ? `<a class="edit mgr" href="#normy">${t('✎ изменить план')}</a>` : ''
+  const grp = EXP.map(x => `<th colspan="4" class="grp">${esc(x)}${x === ownX ? t(' — хантер и эксперт') : t(' — эксперт')}${edit}</th>`)
+    .join('<th class="gs" rowspan="2"></th>')
+  const sub = EXP.map(x => {
+    const q = xp(x)
+    const k = esc(pk(x))
+    const ph = (key: string, val: string | null, unit: string, word: 'план' | 'норма' = 'план') =>
+      `<small>${t(word)} <span data-plan="${k}:${key}">${val ?? (word === 'норма' ? t('не задана') : t('не задан'))}</span>`
+      + `<span class="pu"${val ? '' : ' hidden'}>${unit === '%' ? '' : ' '}${unit}</span></small>`
+    const isOwn = x === ownX
+    const bookPh = isOwn
+      ? ph(bookKey(q), q.book ? num1(q.book) : null, q.daily ? t('в день') : t('в неделю'))
+      : ph('book_day', q.expBook ? num1(q.expBook) : null, t('в день'))
+    return `<th>${isOwn ? t('Назначил(-а)') : t('Назначено к эксперту')}${bookPh}</th>`
+      + `<th>${t('Проведено')}${ph('conduct_day', conductTxt(q.conduct), t('в день'))}</th>`
+      + `<th>${t('Продажи')}${ph('sales_week', q.salesWeek ? num1(q.salesWeek) : null, t('в неделю'))}</th>`
+      + `<th>${t('Конверсия')}${ph('conv', q.conv ? num1(q.conv) : null, '%', 'норма')}</th>`
+  }).join('')
+  const dash = (v: string | number | null) => (v == null ? '—' : String(v))
+  const lead = t('Сам(-а) звонит как хантер и проводит консультации. План на будний день: {dials} наборов, {talk} разговора, {book} назначенных, {conduct} проведённых консультаций; в неделю — {sales} продаж.', {
+    dials: dash(p.dials), talk: p.talkMin ? hm(p.talkMin) : '—',
+    book: p.bookDay == null ? '—' : num1(p.bookDay), conduct: dash(conductTxt(cd)), sales: dash(sw),
+  })
+  return `<section><h2>${esc(own.short)}${t(' — хантер и эксперт')}</h2><p class="lead">${lead}</p>`
+    + `<div class="tiles">${tl}</div>`
+    + `<h3 class="sub3">${t('Консультации по неделям')} — ${esc(andList([ownX, ...other]))}</h3>`
+    + `<div class="scroll"><table class="heat exp" style="--n:${4 * EXP.length}"><colgroup><col class="cw">`
+    + EXP.map(() => '<col><col><col><col>').join('<col class="gs">') + '</colgroup>'
+    + `<thead><tr><th rowspan="2" class="who">${t('Неделя')}</th>${grp}</tr><tr>${sub}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`
+    + `<p class="note"><b>${t('Назначил(-а)')}</b> ${t('— собственные записи хантера-эксперта, к себе и к другим экспертам.')} `
+    + `<b>${t('Назначено к эксперту')}</b> ${t('— записи к эксперту от всех хантеров.')} `
+    + `<b>${t('Проведено')}</b> ${t('— все консультации, которые провёл эксперт, кто бы ни записал. Всё это — по дате консультации (пн–сб), «в день» — на будний день.')}</p>`
+    + `<p class="note"><b>${t('Продажи')}</b> ${t('— фактические оплаты по дню, когда пришли деньги.')} `
+    + `<b>${t('Конверсия')}</b> ${t('— эти же оплаты, делённые на проведённые консультации за ту же неделю или месяц. Клетка конверсии окрашена по норме эксперта (в шапке столбца).')}`
+    + (c.mgr ? ` <span class="mgr">${t('План каждого эксперта задаётся в разделе')} <a href="#normy">${t('«Нормы и условия оплаты»')}</a>${t(', клетки перекрашиваются по нему.')}</span>` : '')
+    + '</p></section>'
+}
+
+// ── нормы и условия оплаты: столбцы — люди раздела, строки — меры (только руководителям) ──
+
+type Col = {
+  key: string                 // ключ норм, дат и связи: ФИО хантера или имя эксперта
+  label: string
+  cfg: HvPersonCfg            // как задано на месяц, с запасными значениями
+  p: Plan
+  h: Person | null            // null — эксперт, который сам не звонит
+  exp: boolean                // проводит консультации
+}
+
+function columns(c: Ctx): Col[] {
+  const X = Object.keys(c.r.v2?.experts ?? {})
+  const cols: Col[] = c.hunters.map(h => {
+    const cfg = resolvePerson(c.r.cfg, c.mk, h.name, normFallback(h.card?.norm))
+    return { key: h.name, label: h.short, cfg, p: h.p, h, exp: !!h.expKey }
+  })
+  for (const x of X) {
+    if (c.hunters.some(h => h.expKey === x)) continue
+    const cfg = resolvePerson(c.r.cfg, c.mk, x, {})
+    cols.push({ key: x, label: x, cfg, p: planOf(cfg), h: null, exp: true })
+  }
+  return cols
+}
+
+const CAL = '<svg class="pk-i" width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">'
+  + '<rect x="1" y="2" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.2"/>'
+  + '<path d="M4 1v2M10 1v2M1 5.5h12" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>'
+
+/** Поле нормы — только цифры: int — целое, pct — до 100, range — число или «от–до». */
+function inp(col: Col, field: string, val: string | number | null | undefined, label: string, ph: string,
+  f: 'int' | 'pct' | 'range' = 'int', extra = '', td = true): string {
+  const v = val == null || val === '' ? '' : esc(val)
+  const x = esc(col.key)
+  const h = `<input class="ni" type="text" inputmode="numeric" autocomplete="off" data-f="${f}" value="${v}" placeholder="${esc(ph)}" `
+    + `aria-label="${esc(`${col.label}: ${label}`)}" data-x="${x}" data-field="${field}" data-fk="${x}|${field}"${extra}>`
+  return td ? `<td>${h}</td>` : h
+}
+
+/** Мера, которой у человека нет (эксперт не звонит): поле видно, но не правится. */
+function inpOff(col: Col, label: string, ph: string): string {
+  return `<td><input class="ni" type="text" value="" placeholder="${esc(ph)}" aria-label="${esc(`${col.label}: ${label}`)}" disabled></td>`
+}
+
+function datePk(col: Col, d: string, role: 'start' | 'end', ph: string, label: string): string {
+  const x = esc(col.key)
+  const aria = esc(`${col.label}: ${label}`)
+  return `<td><span class="pkw"><button type="button" class="ni pk pk-d" data-pick="date" data-role="${role}" data-x="${x}" `
+    + `data-v="${esc(d)}" data-ph="${esc(ph)}" data-fk="${x}|${role}" aria-haspopup="dialog" aria-expanded="false" aria-label="${aria}">${CAL}`
+    + `<span class="pk-t${d ? '' : ' pk-ph'}">${d ? ddmmyyyy(d) : esc(ph)}</span></button>`
+    + `<button type="button" class="pk-x" data-fk="${x}|${role}|x" aria-label="${esc(t('Очистить: {what}', { what: `${col.label}: ${label}` }))}"${d ? '' : ' hidden'}>×</button></span></td>`
+}
+
+function timePk(col: Col, v: string, kind: 'time' | 'dur', role: string, field: string, label: string, extra = ''): string {
+  const x = esc(col.key)
+  return `<button type="button" class="ni pk pk-tm${v ? '' : ' pk-ph'}" data-pick="${kind}" data-role="${role}" data-x="${x}" data-v="${v}" `
+    + `data-field="${field}" data-fk="${x}|${field}" aria-haspopup="dialog" aria-expanded="false" aria-label="${esc(`${col.label}: ${label}`)}"${extra}>`
+    + `${v || t('не задана')}</button>`
+}
+
+function money(col: Col, field: 'base' | 'per', v: number | null, label: string): string {
+  const x = esc(col.key)
+  return `<td><input class="ni money" type="text" inputmode="numeric" value="${v == null ? '' : fmt(v)}" placeholder="—" `
+    + `aria-label="${esc(`${col.label}: ${label}`)}" data-pay="${field}" data-x="${x}" data-field="${field}" data-fk="${x}|${field}"></td>`
+}
+
+const nna = (txt: string) => `<td class="nna">${esc(txt)}</td>`
+
+function gridName(g: string, grids: HvGrid[]): string {
+  if (g === '0') return t('без бонуса')
+  const gr = grids.find(x => x.id === g)
+  return gr ? gr.name.trim() || t('Без названия') : t('не выбрана')
+}
+
+/** Ступень сетки — строкой таблицы: та же разметка нужна поведению, когда ступень добавляют. */
+export function gridRowHtml(gid: string, title: string, i: number, from: number | null, sum: number | null): string {
+  const n = i + 1
+  const g = esc(gid)
+  return `<tr><td><input class="ni" type="text" inputmode="numeric" autocomplete="off" value="${from ?? ''}" data-g="from" data-fk="grid|${g}|${i}|from" `
+    + `aria-label="${esc(t('«{name}», ступень {n}: пришли за неделю, от', { name: title, n }))}"></td>`
+    + `<td><input class="ni money" type="text" inputmode="numeric" autocomplete="off" value="${sum ? fmt(sum) : ''}" data-g="sum" data-fk="grid|${g}|${i}|sum" `
+    + `aria-label="${esc(t('«{name}», ступень {n}: бонус за неделю', { name: title, n }))}"></td>`
+    + `<td><button type="button" class="xbtn" aria-label="${esc(t('Убрать ступень {n}', { n }))}">×</button></td></tr>`
+}
+
+/** Карточка сетки бонуса; who — у кого выбрана. Пустая сетка показывается с одной пустой ступенью. */
+export function gridCardHtml(g: HvGrid, who: string[], canDelete: boolean): string {
+  const title = g.name.trim() || t('Без названия')
+  const steps = g.steps.length ? g.steps : [{ from: null, sum: null }]
+  const gid = esc(g.id)
+  return `<div class="gridc" data-gid="${gid}"><input class="gname" type="text" maxlength="40" value="${esc(g.name)}" data-fk="grid|${gid}|name" aria-label="${esc(t('Название сетки'))}">`
+    + `<div class="g-who">${esc(who.length ? t('Выбрана у: {list}', { list: who.join(', ') }) : t('Пока ни у кого не выбрана'))}</div>`
+    + `<table class="gridt"><thead><tr><th>${t('Пришли за неделю, от')}</th><th>${t('Бонус за неделю, ₸')}</th><th></th></tr></thead>`
+    + `<tbody>${steps.map((s, i) => gridRowHtml(g.id, title, i, s.from, s.sum)).join('')}</tbody></table>`
+    + `<div class="g-f"><button type="button" class="btn sm g-add">${t('+ Ступень')}</button>`
+    + `<button type="button" class="lnk g-del"${canDelete ? '' : ' hidden'}>${t('Удалить сетку')}</button></div></div>`
+}
+
+function gridCard(g: HvGrid, grids: HvGrid[], cols: Col[]): string {
+  return gridCardHtml(g, cols.filter(cl => cl.h && cl.p.grid === g.id).map(cl => cl.label), grids.length >= 2)
+}
+
+/** Сетка для того, кто нормы только смотрит: без полей и кнопок. */
+function gridCardRo(g: HvGrid): string {
+  const steps = g.steps.filter(x => x.from && x.from > 0)
+  return `<div class="gridc ro" data-gid="${esc(g.id)}"><div class="gname-t">${esc(g.name.trim() || t('Без названия'))}</div>`
+    + `<table class="gridt"><thead><tr><th>${t('Пришли за неделю, от')}</th><th>${t('Бонус за неделю, ₸')}</th></tr></thead><tbody>`
+    + (steps.length
+      ? steps.map(x => `<tr><td>${fmt(x.from)}</td><td>${x.sum ? fmt(x.sum) : '—'}</td></tr>`).join('')
+      : `<tr><td colspan="2" class="r-empty">${t('Ступеней нет.')}</td></tr>`)
+    + '</tbody></table></div>'
+}
+
+function rosterBlock(c: Ctx): string {
+  const roster = c.r.roster ?? []
+  const head = `<div id="sostav"><h3>${t('Состав хантеров')}</h3>`
+    + `<p>${t('Список задаёт, с кого спрашивают нормы и кому считают зарплату. Доля ставки нужна тем, кто занят не только звонками: по ней делится месячный план записей. Хранится список в таблице маркетинга, в коде имён нет.')}</p>`
+  if (!c.mgr) {
+    const rows = roster.map(h => `<tr><td>${esc(h.name)}</td><td>${esc(String(h.share).replace('.', DEC))}</td></tr>`).join('')
+    return head + `<div class="rwrap"><table class="rost"><thead><tr><th>${t('Хантер')}</th><th>${t('Доля ставки')}</th></tr></thead>`
+      + `<tbody>${rows || `<tr><td colspan="2" class="r-empty">${t('Список пуст.')}</td></tr>`}</tbody></table></div></div>`
+  }
+  const cand = (c.r.candidates ?? []).filter(x => !roster.some(h => h.name === x.name))
+  const rows = roster.map(h => {
+    const n = esc(h.name)
+    return `<tr data-name="${n}"><td>${n}</td>`
+      + `<td><input class="ni rs" type="text" inputmode="decimal" autocomplete="off" value="${esc(String(h.share).replace('.', DEC))}" `
+      + `data-share="${h.share}" data-fk="roster|${n}" aria-label="${esc(`${h.name}, ${t('доля ставки')}`)}"></td>`
+      + `<td class="r-act"><button type="button" class="btn sm r-drop">${t('Убрать')}</button>`
+      + `<span class="r-sure" hidden><button type="button" class="btn sm danger r-yes">${t('Точно убрать')}</button>`
+      + `<button type="button" class="lnk r-no">${t('Отмена')}</button></span></td></tr>`
+  }).join('')
+  const empty = roster.length ? '' : `<tr><td colspan="3" class="r-empty">${t('Список пуст.')}</td></tr>`
+  const candH = cand.length
+    ? `<div class="cand"><h4>${t('Не в списке')}</h4><p>${t('Нашлись по звонкам телефонии, блоку нормативов листа месяца и записям на консультацию. Добавить — и человек считается наравне с остальными: доля ставки ставится полной, ставки оплаты задаются ниже.')}</p>`
+      + cand.map(x => {
+        const tag = x.inNorms
+          ? `<span class="tag">${esc(x.firstDay ? t('в нормативах, с {date}', { date: ddmm(x.firstDay) }) : t('есть в нормативах листа'))}</span>`
+          : ''
+        return `<div class="cand-r"><span class="cand-n">${esc(x.name)}</span><span class="cand-s">`
+          + t('{dials} за {days}', { dials: nbsp(x.dials, 'набор', 'набора', 'наборов'), days: nbsp(x.days, 'день', 'дня', 'дней') })
+          + (x.booked > 0 ? ` · ${t('записей {booked}', { booked: fmt(x.booked) })}` : '')
+          + `</span>${tag}<button type="button" class="btn sm r-add" data-name="${esc(x.name)}">${t('Добавить')}</button></div>`
+      }).join('') + '</div>'
+    : ''
+  return head + `<div class="rwrap"><table class="rost"><thead><tr><th>${t('Хантер')}</th><th>${t('Доля ставки')}</th><th></th></tr></thead>`
+    + `<tbody>${rows}${empty}</tbody></table></div>${candH}</div>`
+}
+
+function norms(c: Ctx): string {
+  const cols = columns(c)
+  const grids = resolveGrids(c.r.cfg, c.mk)
+  // не руководитель нормы только смотрит; деньги сервер оставил ему лишь свои
+  const ro = !c.mgr
+  const me = c.r.access?.me ?? null
+  const mine = (cl: Col) => c.mgr || cl.key === me
+  const showPay = c.mgr || cols.some(cl => cl.h && cl.key === me)
+  const roTd = (v: string, ph: string) => `<td><span class="nro${v ? '' : ' ph'}">${esc(v || ph)}</span></td>`
+  const accounts = c.r.accounts ?? []
+  const links = c.r.links ?? {}
+  const viewers = c.r.cfg?.viewers ?? null
+  const dates = c.r.cfg?.dates ?? {}
+  const live = (cl: Col, key: string) => (cl.exp ? ` data-live="${esc(cl.key)}:${key}"` : '')
+
+  const visible = viewers ? accounts.filter(a => viewers.includes(a.id)) : accounts.filter(a => a.admin)
+  const vis = `<div class="visbar"><span>${t('Править нормы и видеть заработок всех могут:')}</span><span id="vis-list" class="nw">`
+    + (visible.length ? visible.map(a => `<span class="chip">${esc(a.name)}</span>`).join(' ') : `<span class="chip">${t('руководители')}</span>`)
+    + `</span><button class="btn sm" type="button" id="vis-edit" aria-haspopup="true" aria-expanded="false"${accounts.length ? '' : ' disabled'}>${t('Изменить')}</button></div>`
+
+  type Cell = (cl: Col) => string
+  const nrow = (label: string, hint: string, fn: Cell) =>
+    `<tr><th class="nl">${esc(label)}<small>${esc(hint)}</small></th>${cols.map(fn).join('')}</tr>`
+
+  const cfgLinks = c.r.cfg?.links ?? {}
+  const accCell: Cell = cl => {
+    // после сохранения обёртка обновляет только cfg, поэтому ручная связь берётся оттуда, как на сервере
+    const l: HvLink | undefined = cl.key in cfgLinks
+      ? { account: cfgLinks[cl.key] || null, status: cfgLinks[cl.key] ? 'manual' : 'none', note: cfgLinks[cl.key] ? 'выбран вручную' : 'не выбран' }
+      : links[cl.key]
+    const acc = l?.account ? accounts.find(a => a.id === l.account) : undefined
+    const st = !l || !l.account ? 'bad' : l.status === 'name' ? 'warn' : 'ok'
+    // сервер вставляет имя прямо в заметку — для перевода его надо вынуть
+    const many = l?.note?.match(/^(?:несколько аккаунтов|два аккаунта) «(.+)» — выберите$/)
+    const two = l?.note?.startsWith('два ')
+    const note = l?.status === 'name' ? t('совпало только имя — проверьте')
+      : many ? t(two ? 'два аккаунта «{name}» — выберите' : 'несколько аккаунтов «{name}» — выберите', { name: many[1] })
+      : l?.note ? t(l.note) : t('не выбран')
+    const x = esc(cl.key)
+    return `<td><button type="button" class="dd acc" data-x="${x}" data-acc="${esc(l?.account ?? '')}" data-fk="${x}|acc" aria-haspopup="listbox" aria-expanded="false" `
+      + `aria-label="${esc(`${cl.label}: ${t('аккаунт в TaskHub')}`)}"><span class="acc-n">${esc(acc?.name ?? t('не выбран'))}</span></button>`
+      + `<span class="acc-s" data-x="${x}"><span class="st ${st}" aria-hidden="true">${status(st === 'ok' ? 1 : st === 'warn' ? 0.9 : 0)[1]}</span>`
+      + `<span>${esc(note)}</span></span></td>`
+  }
+  const I = (cl: Col, field: string, val: string | number | null | undefined, label: string, ph: string,
+    f: 'int' | 'pct' | 'range' = 'int', extra = '') =>
+    ro ? roTd(val == null ? '' : String(val), ph) : inp(cl, field, val, label, ph, f, extra)
+  const Off = (cl: Col, label: string, ph: string) => (ro ? roTd('', ph) : inpOff(cl, label, ph))
+  const calls = (field: 'hours' | 'perHour', label: string): Cell => cl =>
+    cl.h ? I(cl, field, cl.cfg[field], label, t('не задана')) : Off(cl, label, t('не звонит'))
+  const expLive = (field: 'expBook' | 'conduct' | 'salesWeek' | 'conv', key: string, label: string): Cell => cl =>
+    I(cl, field, cl.cfg[field], label, t('не задан'), field === 'conduct' ? 'range' : field === 'conv' ? 'pct' : 'int', live(cl, key))
+  const hunterOnly = (fn: Cell): Cell => cl => (cl.h ? fn(cl) : nna(t('не хантер')))
+
+  const bookCell: Cell = cl => {
+    const label = t('план записей')
+    if (!cl.h) return Off(cl, label, t('не задан'))
+    const daily = cl.p.daily
+    if (ro) return roTd(cl.cfg.book == null ? '' : `${cl.cfg.book} ${daily ? t('в день') : t('в неделю')}`, t('не задан'))
+    const key = daily ? 'book_day' : 'book_week'
+    const x = esc(cl.key)
+    return '<td><span class="bwrap">'
+      + inp(cl, 'book', cl.cfg.book, label, t('не задан'), 'int', `${live(cl, key)} data-book="${x}" data-unit="${daily ? 'day' : 'week'}"`, false)
+      + `<span class="segc" role="group" aria-label="${esc(`${cl.label}: ${t('план записей — за что')}`)}" data-pay="bunit" data-x="${x}">`
+      + ([['week', t('в неделю')], ['day', t('в день')]] as const).map(([v, tx]) =>
+        `<button type="button" data-v="${v}" data-fk="${x}|bookUnit|${v}" aria-pressed="${(v === 'day') === daily}">${tx}</button>`).join('')
+      + '</span></span></td>'
+  }
+  const workDay: Cell = cl => {
+    if (!cl.h) return nna(t('не звонит'))
+    if (ro) return roTd(`${hm(cl.p.dayStart)}–${hm(cl.p.dayEnd)}`, '')
+    return `<td><span class="tmw">${timePk(cl, hm(cl.p.dayStart), 'time', 'from', 'dayStart', t('рабочий день, с'))}`
+      + `<span aria-hidden="true">–</span>${timePk(cl, hm(cl.p.dayEnd), 'time', 'to', 'dayEnd', t('рабочий день, до'))}</span></td>`
+  }
+  const gsel: Cell = cl => {
+    const g = cl.p.grid
+    if (ro) return roTd(mine(cl) ? gridName(g, grids) : '', '—')
+    const x = esc(cl.key)
+    return `<td><button type="button" class="dd gsel${g ? '' : ' none'}" data-pay="grid" data-x="${x}" data-label="${esc(cl.label)}" data-g="${esc(g)}" data-fk="${x}|grid" `
+      + `aria-haspopup="listbox" aria-expanded="false" aria-label="${esc(`${cl.label}: ${t('сетка бонуса за неделю')}`)}">`
+      + `<span class="gsel-n">${esc(gridName(g, grids))}</span></button></td>`
+  }
+
+  const money2 = (field: 'base' | 'per', label: string): Cell => hunterOnly(cl => {
+    const v = cl.p[field]
+    return ro ? roTd(mine(cl) && v ? fmt(v) : '', '—') : money(cl, field, v, label)
+  })
+  const date2 = (role: 'start' | 'end', ph: string, label: string): Cell => cl => {
+    const d = dates[cl.key]?.[role] || ''
+    return ro ? roTd(d ? ddmmyyyy(d) : '', ph) : datePk(cl, d, role, ph, label)
+  }
+
+  const groups: [string, string, string[]][] = [
+    ...(ro ? [] : [['acc', t('Аккаунт'), [
+      nrow(t('Аккаунт в TaskHub'), t('чей столбец: человек видит свой заработок'), accCell)]] as [string, string, string[]]]),
+    ['calls', t('Звонки'), [
+      nrow(t('Наборов в будний день'), t('зачтённых, с WhatsApp'), cl => (cl.h
+        ? I(cl, 'dials', cl.cfg.dials, t('наборов в будний день'), t('не задана'), 'int', ` data-pay="dials"`)
+        : Off(cl, t('наборов в будний день'), t('не звонит')))),
+      nrow(t('Разговор в будний день'), t('часы и минуты; от него считается оклад'), cl => {
+        if (!cl.h) return nna(t('не звонит'))
+        const v = cl.p.talkMin ? hm(cl.p.talkMin) : ''
+        return ro ? roTd(v, t('не задана'))
+          : `<td>${timePk(cl, v, 'dur', 'talk', 'talkMin', t('разговор в будний день'), ' data-pay="talk"')}</td>`
+      }),
+      nrow(t('Часов с работой'), t('за рабочий день'), calls('hours', t('часов с работой'))),
+      nrow(t('Наборов, чтобы час засчитался'), t('порог в час'), calls('perHour', t('наборов, чтобы час засчитался'))),
+      nrow(t('Рабочий день'), t('с — до'), workDay),
+      nrow(t('Первый рабочий день'), t('с этого месяца человек в разделе; средние — с этого дня, норма для оклада — за весь месяц'),
+        date2('start', t('С 1-го числа'), t('первый рабочий день'))),
+      nrow(t('Последний рабочий день'), t('со следующего месяца человека в разделе нет; средние — по этот день, норма для оклада — за весь месяц'),
+        date2('end', t('Работает'), t('последний рабочий день')))]],
+    ['book', t('Записи на консультацию'), [
+      nrow(t('План записей'), t('сколько записал к любому эксперту — в неделю или в будний день'), bookCell),
+      nrow(t('Доходимость'), t('пришли из записанных, %'), cl => (cl.h
+        ? I(cl, 'heldPct', cl.cfg.heldPct, t('доходимость'), t('не задана'), 'pct')
+        : Off(cl, t('доходимость'), t('не задана'))))]],
+    ['exp', t('Консультации — для того, кто их проводит'), [
+      nrow(t('Назначено к эксперту в будний день'), t('записи к нему от всех хантеров'), cl => (cl.h
+        ? nna(t('свои записи — в строке «План записей»'))
+        : expLive('expBook', 'book_day', t('назначено к эксперту в будний день'))(cl))),
+      nrow(t('Проведено в будний день'), t('одно число или «от–до»'), expLive('conduct', 'conduct_day', t('проведено в будний день'))),
+      nrow(t('Продаж в неделю'), t('оплат'), expLive('salesWeek', 'sales_week', t('продаж в неделю'))),
+      nrow(t('Конверсия в продажу'), t('оплат от проведённых, %'), expLive('conv', 'conv', t('конверсия в продажу')))]],
+    ...(showPay ? [['pay', t('Оплата хантера, тенге'), [
+      nrow(t('Оклад за месяц'), t('полный — при норме разговора за все будни месяца; у нового 0, пока не впишут'),
+        money2('base', t('оклад за месяц'))),
+      nrow(t('За каждого, кто пришёл'), t('на консультацию по записи хантера'),
+        money2('per', t('за каждого, кто пришёл'))),
+      nrow(t('Сетка бонуса за неделю'), t('сетки — под таблицей; новому выбирают вручную'), hunterOnly(gsel))]] as [string, string, string[]]] : []),
+  ]
+  const nrows: string[] = []
+  for (const [gid, title, rows] of groups) {
+    nrows.push(`<tr class="ng"><th colspan="${cols.length + 1}"><button type="button" class="ngb" data-g="${gid}" aria-expanded="true">`
+      + `${esc(title)}<small>${nbsp(rows.length, 'строка', 'строки', 'строк')}</small></button></th></tr>`)
+    nrows.push(...rows)
+  }
+  const head = cols.map(cl => `<th>${esc(cl.label)}<small>${cl.h ? (cl.exp ? t('хантер и эксперт') : t('хантер')) : t('эксперт')}</small></th>`).join('')
+  const table = `<div class="nwrap"><table class="norms"><thead><tr><th class="nl"></th>${head}</tr></thead><tbody>${nrows.join('')}</tbody></table></div>`
+  const gridLead = `<p>${t('Сколько записанных хантером пришли на консультацию за неделю, с понедельника по субботу, и бонус за эту неделю. Неделя на стыке месяцев делится по границе месяца: каждый месяц считает только свои дни. Засчитывается одна ступень — самая высокая из взятых. Какая сетка у хантера, выбирается в строке «Сетка бонуса за неделю» выше.')}</p>`
+  const gridH = !ro
+    ? `<div id="grids"><h3>${t('Сетки бонуса за неделю')}</h3>${gridLead}`
+      + `<div class="grids">${grids.map(g => gridCard(g, grids, cols)).join('')}</div>`
+      + `<button type="button" class="btn sm" id="grid-new">${t('+ Новая сетка')}</button></div>`
+    : showPay && grids.length
+      ? `<div id="grids"><h3>${t('Ваша сетка бонуса за неделю')}</h3>${gridLead}<div class="grids">${grids.map(gridCardRo).join('')}</div></div>`
+      : ''
+  return `<section id="normy"><h2>${t('Нормы и условия оплаты')}</h2>${ro ? '' : vis}`
+    + (ro
+      ? `<p class="lead">${t('Нормы задаёт руководитель, здесь они только для просмотра. По ним окрашиваются клетки страницы и считается заработок. Пустое поле — норма не задана: по ней ничего не окрашивается и не начисляется. Ставки оплаты видны только в вашем столбце. Группу строк можно свернуть щелчком по её названию.')}</p>`
+      : `<p class="lead">${t('Все планы и ставки задаются здесь, по каждому человеку. По ним окрашиваются клетки страницы и считается заработок. Пустое поле — норма не задана: по ней ничего не окрашивается и не начисляется. Группу строк можно свернуть щелчком по её названию.')}</p>`)
+    + `<p class="lead"><b>${t('Нормы задаются на месяц.')}</b> ${t('Поменяли посреди месяца — новая норма действует на весь этот месяц: клетки, недели и оклад пересчитываются. Прошлые месяцы остаются по своим нормам. Следующий месяц начинается с норм последнего, пока их не поменяют.')}</p>`
+    + table + gridH + rosterBlock(c) + '</section>'
+}
+
+// ── заработок за месяц: оклад от разговора, ставка за пришедших, сетка недели ──────
+
+/** Ступень сетки: засчитывается одна — самая высокая из взятых. */
+function stepOf(n: number, g: HvGrid | undefined): number {
+  let s = 0
+  for (const x of g?.steps ?? []) if (x.from && x.from > 0 && n >= x.from && (x.sum || 0) > s) s = x.sum || 0
+  return s
+}
+
+function pmRow(key: string, label: string, factT: string, planT: string, p: number): string {
+  return `<div class="pm"><div class="pm-h"><span>${esc(label)}</span><span class="nw"><b data-o="${key}f">${factT}</b> ${t('из')} `
+    + `<span data-o="${key}p">${planT}</span> <span data-o="${key}m">${mark(p)}</span></span></div>`
+    + `<div class="track"><div class="fill ${status(p)[0]}" data-o="${key}w" style="width:${barWidth(p)}%"></div><div class="tick"></div></div></div>`
+}
+
+const sdiffTxt = (d: number) => (d === 0 ? t('Совпадает с окладом здесь')
+  : d > 0 ? t('Здесь на {sum} ₸ больше', { sum: fmt(Math.abs(d)) }) : t('Здесь на {sum} ₸ меньше', { sum: fmt(Math.abs(d)) }))
+
+function earnCard(c: Ctx, h: Person, grids: HvGrid[]): string {
+  const { p, s } = h
+  const sp = c.r.v2?.sheetPay?.[h.name]
+  const base = p.base || 0                // 0 и пусто — оклад не вписан
+  const per = p.per || 0
+  const gid = p.grid
+  const grid = gid && gid !== '0' ? grids.find(g => g.id === gid) : undefined
+  const wd = s.weekendDays
+  const dall = c.weekdays.length          // норма оклада — за все будни месяца, и в месяц прихода
+  const planM = (p.talkMin || 0) * dall
+  const talk = s.talkTotal
+  const share = planM ? Math.min(1, talk / planM) : 0
+  const dplanM = (p.dials || 0) * dall
+  const dfact = s.offTotal
+  const okl = Math.round(base * share)
+  const wks = s.weeks.map(w => [w.label, w.held, !w.done] as const)
+  const held = wks.reduce((a, w) => a + w[1], 0)
+  const bon = wks.reduce((a, w) => a + stepOf(w[1], grid), 0)
+  const total = okl + held * per + bon
+  const own = !base && !per && gid === '0'
+  const bonT = gid ? fmt(bon) : '—'
+  const gnote = grid ? t('По сетке «{name}»', { name: grid.name.trim() || t('Без названия') })
+    : gid === '0' ? t('Без бонуса') : t('Сетка не выбрана — выберите в «Нормах и условиях оплаты»')
+  const wrows = wks.map(([lbl, n, now]) => {
+    const st = stepOf(n, grid)
+    return `<tr${st ? ' class="got"' : ''}><td>${lbl}${now ? ` · ${t('идёт')}` : ''}</td>`
+      + `<td>${nbsp(n, 'пришёл', 'пришли', 'пришли')}</td><td data-o="wb">${st ? fmt(st) : '—'}</td></tr>`
+  }).join('')
+
+  // сверка с листом месяца звонков: там «К выплате» — только оклад, разговор — телефония и WhatsApp
+  let cmp = ''
+  if (c.mgr && sp) {
+    if (own && sp.hasPayRow && sp.pay == null) {
+      cmp = `<div class="pay-cmp mgr"><div class="pay-cr"><span>${t('В листе отдела «К выплате»')}</span><b>—</b></div>`
+        + `<div class="pay-cd">${t('Как здесь: своя схема, по общей формуле не считается')}</div></div>`
+    } else if (sp.pay != null) {
+      const waM = s.wa[1]
+      const why: string[] = []
+      if (own) {
+        why.push(t('своя схема оплаты, а лист считает по общей: оклад {base}, норма разговора {plan} за месяц',
+          { base: fmt(sp.base || 0), plan: hm(sp.plan || 0) }))
+      } else {
+        if (!sp.wa && waM && Math.abs(sp.fact - (talk - waM)) < 1) {
+          why.push(t('WhatsApp там не считается: разговор {a} вместо {b}', { a: hm(talk - waM), b: hm(talk) })
+            + (talk - waM >= planM ? t(' — норма выполнена и без него') : ''))
+        } else if (Math.abs(sp.fact - talk) >= 1) {
+          why.push(t('разговор там {a} вместо {b}', { a: hm(sp.fact), b: hm(talk) }))
+        }
+        if (sp.base != null && sp.base !== base) why.push(t('оклад там {a} вместо {b}', { a: fmt(sp.base), b: fmt(base) }))
+        if (sp.plan && Math.round(sp.plan) !== Math.round(planM)) why.push(t('норма разговора там {a} вместо {b}', { a: hm(sp.plan), b: hm(planM) }))
+      }
+      cmp = `<div class="pay-cmp mgr" data-sheet="${sp.pay}"><div class="pay-cr"><span>${t('В листе отдела «К выплате»')}</span><b>${fmt(sp.pay)}</b></div>`
+        + `<div class="pay-cd no-own" data-o="sdiff">${sdiffTxt(okl - sp.pay)}</div>`
+        + (why.length ? `<div class="pay-cd">${t('Чем лист отличается:')}</div><ul>${why.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : '')
+        + '</div>'
+    }
+  }
+  const mgrNotes = c.mgr
+    ? `<div class="pay-n mgr no-own"><span data-o="base">${base ? fmt(base) : '—'}</span> × <span data-o="share">${pct(share)}</span> `
+      + `${t('нормы разговора. Считается только от разговора, наборы на сумму не влияют. Видят руководители.')}</div>`
+      + `<div class="pay-n mgr no-own nobase" data-o="nobase"${base ? ' hidden' : ''}><b>${t('Оклад не вписан:')}</b> `
+      + `${t('у нового хантера сумма не подставляется — «—», пока её не впишут в «Нормах и условиях оплаты».')}</div>`
+    : ''
+  const weeksJ = esc(JSON.stringify(wks.map(([lbl, n]) => [lbl, n])))
+  return `<article class="card${own ? ' own' : ''}" data-x="${esc(h.name)}" data-talk="${talk.toFixed(6)}" data-dials="${Math.round(dfact)}" `
+    + `data-dall="${dall}" data-weeks="${weeksJ}">`
+    + `<div class="card-h"><h3>${esc(h.short)}</h3></div>`
+    + `<div class="m-l" style="margin-top:4px">${t('Заработок за {mon}', { mon: c.mon })}</div>`
+    + `<div class="pay-own">${t('Своя схема оплаты — здесь не считается. Ниже — план и факт работы за месяц.')}</div>`
+    + `<div class="pay-b"><div class="pay-r"><span class="pay-k"><span class="pay-i" aria-hidden="true">1</span>`
+    + `<span class="no-own">${t('Оклад')}</span><span class="if-own">${t('План и факт за месяц')}</span></span>`
+    + `<b class="no-own" data-o="okl">${base ? fmt(okl) : '—'}</b></div>`
+    + pmRow('d', t('Наборы за месяц'), fmt(dfact), fmt(dplanM), dplanM ? dfact / dplanM : 0)
+    + pmRow('t', t('Разговор за месяц'), hm(talk), hm(planM), planM ? talk / planM : 0)
+    + `<div class="pay-n">${t('Норма — {n}.', { n: nbsp(dall, 'будний день', 'будних дня', 'будних дней') })} `
+    + (wd
+      ? t('В факт вошли и звонки в выходные: {n}.', { n: nbsp(wd, 'день', 'дня', 'дней') })
+      : t('Звонки в выходные тоже идут в факт, за {mon} их не было.', { mon: c.mon }))
+    + `</div>${mgrNotes}${cmp}</div>`
+    + `<div class="pay-b no-own"><div class="pay-r"><span class="pay-k"><span class="pay-i" aria-hidden="true">2</span>`
+    + `${t('За пришедших на консультацию')}</span><b data-o="hp">${fmt(held * per)}</b></div>`
+    + `<div class="pay-n"><span data-o="held">${fmt(held)}</span> ${pl(held, 'пришёл', 'пришли', 'пришли')} × `
+    + `<span data-o="per">${fmt(per)}</span> ₸</div></div>`
+    + `<div class="pay-b no-own"><div class="pay-r"><span class="pay-k"><span class="pay-i" aria-hidden="true">3</span>`
+    + `${t('Бонус за план недели')}</span><b data-o="bon">${bonT}</b></div>`
+    + `<div class="pay-n${gid ? '' : ' nobase'}" data-o="gname">${esc(gnote)}</div>`
+    + `<table class="pwk"><tbody>${wrows}</tbody></table></div>`
+    + `<div class="pay-sum no-own"><div class="pay-r"><span>${t('Итого за {mon}', { mon: c.mon })}</span>`
+    + `<b><span data-o="total">${fmt(total)}</span> ₸</b></div>`
+    + `<div class="pay-n"><span data-o="s1">${base ? fmt(okl) : '—'}</span> + <span data-o="s2">${fmt(held * per)}</span> + `
+    + `<span data-o="s3">${bonT}</span></div></div></article>`
+}
+
+function earn(c: Ctx): string {
+  const grids = resolveGrids(c.r.cfg, c.mk)
+  const me = c.r.access?.me ?? null
+  const shown = c.mgr ? c.hunters : c.hunters.filter(h => h.name === me)
+  // связан, но не хантер (эксперт): заработка по этой схеме у него нет — раздела тоже
+  if (!c.mgr && me && !shown.length) return ''
+  const cuts: string[] = []
+  for (const w of c.weeks) {
+    const ca = w.from > c.first ? w.from : c.first
+    const cb = w.to < c.last ? w.to : c.last
+    if (ca === w.from && cb === w.to) continue
+    const part = ca === cb ? `${t(WDN[wday(ca)])} ${ddmm(ca)}` : t('дни {span}', { span: `${ddmm(ca)}–${ddmm(cb)}` })
+    cuts.push(t('от недели {week} — только {part}', { week: `${ddmm(w.from)}–${ddmm(w.to)}`, part }))
+  }
+  const note = t('В заработок за месяц идут только его дни: неделя на стыке месяцев делится по границе месяца')
+    + (cuts.length
+      ? t(', остальные её дни уходят в соседний месяц. За {mon}: {list}.', { mon: c.mon, list: cuts.join('; ') })
+      : '.')
+  const empty = shown.length ? ''
+    : `<div class="empty" id="earn-empty">${c.mgr
+      ? t('В составе этого месяца нет хантеров.')
+      : t('Ваш аккаунт ещё не связан с сотрудником CRM, поэтому заработок не показан. Связь задаёт руководитель в разделе «Нормы и условия оплаты».')}</div>`
+  return `<section id="zarabotok"><h2 id="earn-h">${c.mgr ? t('Заработок за {mon}', { mon: c.mon }) : t('Ваш заработок за {mon}', { mon: c.mon })}</h2>`
+    + `<p class="lead">${c.mgr
+      ? `<span class="mgr">${t('Все карточки видят те, кто правит «Нормы и условия оплаты»; хантер видит только свою. Оклад считается только от разговора за месяц: наборы показаны рядом как план и факт работы, на сумму они не влияют.')} </span>`
+      : ''}${t('В карточке — оклад и план с фактом за месяц по наборам и разговору, ставка за каждого записанного родителя, который пришёл на консультацию, и бонус за план недели по сетке.')}</p>`
+    + `<div class="cards earn">${shown.map(h => earnCard(c, h, grids)).join('')}</div>${empty}`
+    + `<p class="note">${note}</p></section>`
+}
+
+// ── как считалось ─────────────────────────────────────────────────────────────────
+
+function method(c: Ctx): string {
+  const zap = c.hunters.filter(h => h.s.fromZap).map(h => h.short)
+  const zapli = zap.length
+    ? t('. Для {list} строк в «Итогах» нет — записи и пришедшие взяты из листа месяца той же таблицы (блок «Итоги недели · по хантерам»), предоплаты — отметки 💵 в «⚙ Записи»', { list: zap.join(', ') })
+    : ''
+  const fails = Object.entries(c.fails).sort(([a], [b]) => a.localeCompare(b)).map(([d, w]) => `${ddmm(d)} — ${failWhy(w)}`).join('; ')
+  const wa = c.hunters.filter(h => h.s.wa[0]).map(h =>
+    t('{who} — {n}, разговор {time}', { who: h.short, n: nbsp(h.s.wa[0], 'звонок', 'звонка', 'звонков'), time: hm(h.s.wa[1]) })).join('; ')
+  const hourRule = t('час с {h0}:00 до {h1}:00, в котором не меньше {n} наборов (у каждого человека свои значения)',
+    { h0: HV_DEFAULT.dayStart! / 60, h1: HV_DEFAULT.dayEnd! / 60, n: HV_DEFAULT.perHour! })
+  const items = [
+    t('Звонки — записи телефонии из таблицы звонков; записи, пришедшие и предоплаты — «Итоги» таблицы собеседований, раздел «По хантерам»{zap}.', { zap: zapli }),
+    t('Набор — исходящий звонок или принятый входящий, из которых вычтены сброшенные самим сотрудником до ответа, плюс звонки по WhatsApp. Вторая цифра в клетке — сколько из них дошли до телефона клиента: без звонков, оборванных ошибкой связи, кодом оператора или запретом.'),
+    t('Норма спрашивается за прошедшие будние дни, с первого рабочего дня человека. Выходные в «За месяц» входят, в норму дня — нет.'),
+    t('День сбоя телефонии остаётся в плане и в оценке: недобор хантер добирает в другие дни. В этом месяце: {list}.', { list: fails || t('нет') }),
+    t('Записи и доходимость в карточке — за закрытые недели; текущая неделя видна в таблице по неделям и в итог не входит, пока не закончится.'),
+    t('Неделя записей — по дате консультации, с понедельника по субботу, как в «Итогах». Первая неделя новенького урезает план по дням с выхода.'),
+    t('Звонки по WhatsApp телефония не видит, их вносят руками. Они идут в факт: в наборы, в разговоры и в их минуты. Время звонка у них не записывается, поэтому в часы с работой и в перерыв они не попадают. Строка листа месяца «Наборы без сброса» WhatsApp не включает, поэтому наборы на странице больше неё. В этом месяце: {list}.', { list: wa || t('нет') }),
+    t('Заработок — оклад, умноженный на долю нормы разговора за месяц (не больше 100%; разговор вместе с WhatsApp), плюс ставка за каждого, кто пришёл на консультацию по записи хантера, плюс бонус по сетке за каждую неделю. Норма месяца — дневная норма, умноженная на все будние дни месяца, и у новенького тоже. В заработок за месяц идут только его дни: неделя на стыке месяцев делится по границе месяца. Наборы в карточке — план и факт работы, на сумму не влияют.'),
+    t('Оклад сверяется с листом месяца таблицы звонков (блок «План и факт», строка «К выплате» — там только оклад). Формула та же, разговор — исходящие, принятые входящие и WhatsApp, как там. Если суммы разойдутся, руководитель видит в карточке обе и причину: другой разговор, другой оклад или другая норма.'),
+    t('Час с работой — {rule}: исходящих без сброса и принятых входящих. Перерыв — время от первого звонка до последнего, делённое на число промежутков между исходящими; за неделю и месяц — среднее по дням. Так считает лист месяца.', { rule: hourRule }),
+  ]
+  return `<section><h2>${t('Как считалось')}</h2><ul class="method">${items.map(x => `<li>${esc(x)}</li>`).join('')}</ul></section>`
+}
+
+// ── страница ───────────────────────────────────────────────────────────────────────
+
+function main(c: Ctx): string {
+  const note = c.r.note ?? ''
+  const body = c.mgr
+    ? `<textarea class="note-in" data-fk="note" rows="4" aria-label="${esc(t('Главное'))}" `
+      + `placeholder="${esc(t('Что важно знать про этот месяц: кто вытащил план, где провалились, что меняем.'))}">${esc(note)}</textarea>`
+    : note.trim()
+      ? `<div class="note-tx">${esc(note)}</div>`
+      : `<div class="note-tx empty">${t('Выводов за этот месяц пока нет.')}</div>`
+  return `<section><h2>${t('Главное')}</h2><p class="lead">${t('Выводы за месяц — пишутся руками и сохраняются вместе с месяцем.')}</p>${body}</section>`
+}
+
+/**
+ * Страница раздела «Хантеры» (v2) без корня: обёртка кладёт её в `<div class="hv2">`.
+ * today — «ГГГГ-ММ-ДД»: дни с него и позже считаются ещё не прошедшими.
+ */
+export function renderHunters2(report: HunterReport, today: string): string {
+  const c = buildCtx(report, today)
+  const st = stacks(c)
+  const none = `<p class="empty">${t('В составе этого месяца нет хантеров.')}</p>`
+  const has = c.hunters.length > 0
+  const heatSec = (title: string, lead: string, kind: Kind) =>
+    `<section><h2>${title}</h2><p class="lead">${lead}</p>${has ? heat(c, kind) + heatLegend(c, kind) : none}</section>`
+  return main(c)
+    + `<section><h2>${t('План и факт за месяц')}</h2><p class="lead">${t('Норма спрашивается за каждый прошедший будний день, включая день сбоя телефонии: недобор хантер добирает в другие дни. Черта на полосе — 100% плана.')}</p>`
+    + (has ? `<div class="cards">${c.hunters.map(h => card(c, h)).join('')}</div>` : none) + '</section>'
+    + heatSec(t('Наборы по дням'), t('Сколько наборов хантер сделал в каждый будний день против дневной нормы. Наведите на клетку — там разбивка звонков за день.'), 'dials')
+    + heatSec(t('Время разговора по дням'), t('Сколько минут хантер проговорил с клиентами за будний день, часы:минуты, против дневной нормы.'), 'talk')
+    + heatSec(t('Часы с работой по дням'), t('Сколько часов рабочего дня хантер действительно звонил. Норму наборов можно набрать рывком за пару часов — эта таблица показывает, был ли он на линии весь день. Справа от «Среднего», серой плиткой — средний перерыв между звонками.'), 'hours')
+    + `<section><h2>${t('Записи на консультацию по неделям')}</h2><p class="lead">${t('Верхняя строка — сколько родителей хантер записал на консультацию против недельного плана. Нижняя — доходимость: какая часть записанных пришла. Неделя считается по дате консультации, с понедельника по субботу; неделя на стыке месяцев — только дни этого месяца, план по ним урезан.')}</p>`
+    + (has && c.weeks.length ? weeksTable(c) : `<p class="empty">${has ? t('Недель записей за этот месяц нет: таблица собеседований не ответила.') : t('В составе этого месяца нет хантеров.')}</p>`) + '</section>'
+    + `<section><h2>${t('Из чего состоят наборы')}</h2><p class="lead">${t('Все исходящие звонки за месяц, вместе со звонками по WhatsApp, по тому, чем они закончились. Большая доля «Не дошли до клиента» значит, что план набран повторными звонками, которые клиент так и не увидел.')}</p>`
+    + (has ? `<div class="stacks"><div class="legend">${st.legend}</div>${st.stacks}</div>${st.errs ? `<ul class="errs">${st.errs}</ul>` : ''}` : none) + '</section>'
+    + expertBlock(c)
+    + norms(c)
+    + earn(c)
+    + method(c)
+    + '<div class="hv2-tip" role="tooltip"></div><div class="hv2-pop" hidden></div><div class="hv2-msg" role="status" hidden></div>'
+}

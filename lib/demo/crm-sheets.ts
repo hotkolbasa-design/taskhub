@@ -273,6 +273,7 @@ function generate(): Map<string, Grid> {
   // строки «<Имя> · метрика» в секциях «Всего», «По экспертам», «По хантерам»
   const itogiHead: Cell[] = ['']
   const itogiRows = new Map<string, number[]>()
+  const expDay: Record<string, Record<number, number>> = {}
   const cell = (section: string, who: string, metric: string, col: number, v: number) => {
     const key = `${section}|${who}|${metric}`
     const arr = itogiRows.get(key) ?? []
@@ -304,14 +305,74 @@ function generate(): Map<string, Grid> {
           cell('Всего', 'Всего', metric, mcol, v)
         }
       }
+      // эксперты — по дням: из них же собран лист месяца собеседований, недели «Итогов» — их суммы
       for (const e of EXPERT_SHORT) {
-        const booked = Math.round(int(9, 15) * passed)
-        const held = Math.round(booked * between(0.65, 0.9))
-        const pre = Math.round(held * between(0.35, 0.7))
+        let booked = 0, held = 0, pre = 0
+        for (let k = 0; k < 6; k++) {
+          const day = monday + k * DAY
+          if (day < first || day > monthEnd(back) || day >= todayStart || dow(day) > 4) continue
+          if (e === short(HUNTERS[2].name) && day < firstDays[HUNTERS[2].name]) continue
+          const b = int(1, 3)
+          const h = Math.max(0, b - (rnd() < 0.3 ? 1 : 0))
+          const p = Math.round(h * between(0.3, 0.7))
+          for (const [metric, v] of [['Назначено', b], ['Проведено', h], ['Предоплаты', p]] as [string, number][]) {
+            if (v) (expDay[`${e}|${metric}`] ??= {})[day] = v
+          }
+          booked += b; held += h; pre += p
+        }
         for (const [metric, v] of [['назначено', booked], ['проведено', held], ['предоплат', pre]] as [string, number][]) {
           cell('По экспертам', e, metric, wcol, v)
           cell('По экспертам', e, metric, mcol, v)
         }
+      }
+    }
+  }
+
+  // Лист месяца таблицы собеседований (имя — «Ноябрь 2026»): блоки недель, в строке «Неделя N»
+  // под ней даты пн–сб через четыре колонки, ниже по эксперту строки метрик со значениями дня
+  const sobSheets = new Map<string, Grid>()
+  for (let back = 2; back >= 0; back--) {
+    const first = monthStart(back)
+    const g: Grid = [['Собеседования за месяц']]
+    let week = 0
+    for (let monday = first - dow(first) * DAY; monday <= monthEnd(back); monday += 7 * DAY) {
+      const head: Cell[] = ['', '', `Неделя ${++week}`]
+      const dates: Cell[] = ['', '']
+      for (let k = 0; k < 6; k++) dates[2 + 4 * k] = dm(monday + k * DAY)
+      g.push(head, dates)
+      for (const e of EXPERT_SHORT) {
+        ;['Назначено', 'Проведено', 'Предоплаты'].forEach((metric, i) => {
+          const row: Cell[] = [i === 0 ? `${e} · итоги` : '', metric]
+          for (let k = 0; k < 6; k++) {
+            const day = monday + k * DAY
+            if (day >= first && day <= monthEnd(back)) row[2 + 4 * k] = expDay[`${e}|${metric}`]?.[day] ?? 0
+          }
+          g.push(row)
+        })
+      }
+    }
+    sobSheets.set(monthRu(first), g)
+  }
+
+  // «Пользователи» таблицы звонков: ФИО и id сотрудника в Битриксе — по id «⚙ Записи» называют эксперта
+  const people = [...HUNTERS.map(h => h.name), ...EXPERTS]
+  const userId = (name: string) => String(301 + people.indexOf(name) * 2)
+  const users: Grid = [['Сотрудник', 'ID', 'Отдел'], ...people.map(n => [n, userId(n), 'Sales'])]
+
+  // «⚙ Записи»: запись на консультацию — дата (E), отметка (G: ✅ пришёл, 💵 предоплата, 🔄 перенос),
+  // id эксперта (I), хантер (K). Будущие записи без отметки
+  const zapRows: Grid = [['ID', 'Создана', 'Клиент', 'Телефон', 'Дата', 'Время', 'Итог', '', 'Эксперт', '', 'Хантер']]
+  let zapSeq = 7001
+  const expertFull = [...EXPERTS, HUNTERS[2].name]
+  for (let day = monthStart(2); day <= todayStart + 7 * DAY; day += DAY) {
+    if (dow(day) > 4) continue
+    for (const h of HUNTERS) {
+      if (day < (firstDays[h.name] ?? 0)) continue
+      for (let i = 0, k = int(0, h.share < 0.5 ? 1 : 3); i < k; i++) {
+        const expert = expertFull.filter(e => e !== h.name)[int(0, expertFull.length - 2)]
+        const r = rnd()
+        const icon = day >= todayStart ? '' : r < 0.5 ? '✅' : r < 0.72 ? '💵' : r < 0.84 ? '🔄' : '❌'
+        zapRows.push([`z${zapSeq++}`, '', '', phone(), dmy(day), `${int(10, 18)}:00`, icon, '', userId(expert), '', short(h.name)])
       }
     }
   }
@@ -334,8 +395,9 @@ function generate(): Map<string, Grid> {
   for (let day = monthStart(2); day <= todayStart; day += DAY) {
     if (dow(day) > 4 || rnd() > 0.55) continue
     for (let i = 0, k = int(1, 3); i < k; i++) {
+      // G — день консультации: деньги приходят через несколько дней, часть — с консультаций прошлого месяца
       payRows.push([`p${paySeq++}`, ymd(day), short(HUNTERS[int(0, HUNTERS.length - 1)].name),
-        EXPERT_SHORT[int(0, EXPERT_SHORT.length - 1)], '', '', '', 1])
+        EXPERT_SHORT[int(0, EXPERT_SHORT.length - 1)], '', '', ymd(day - int(0, 9) * DAY), 1])
     }
   }
 
@@ -393,6 +455,26 @@ function generate(): Map<string, Grid> {
     ['hunterNotes', JSON.stringify({
       [month(-1)]: 'Dial target was met on most weekdays; bookings fell short in the last week.',
     })],
+    ['', ''],
+    // раздел «Хантеры» v2: нормы и оплата с позапрошлого месяца, дальше наследуются
+    ['hunterConfig', JSON.stringify({
+      months: {
+        [month(-2)]: {
+          grids: [{ id: 'g1', name: 'Main', steps: [
+            { from: 10, sum: 3000 }, { from: 15, sum: 7000 }, { from: 20, sum: 10000 }, { from: 30, sum: 15000 }] }],
+          people: {
+            [HUNTERS[0].name]: { base: 150000, per: 1000, grid: 'g1' },
+            [HUNTERS[1].name]: { base: 150000, per: 1000, grid: 'g1', book: 20 },
+            [HUNTERS[2].name]: { base: 0, per: 0, grid: '0', dials: 50, talkMin: 20, hours: 2, perHour: 10,
+              dayStart: 540, dayEnd: 660, book: 4, bookUnit: 'day', conduct: '3–4', salesWeek: 10, conv: 45 },
+            [short(EXPERTS[1])]: { expBook: 10, conduct: '8', salesWeek: 20, conv: 45 },
+          },
+        },
+      },
+      dates: { [HUNTERS[2].name]: { start: new Date(firstDays[HUNTERS[2].name]).toISOString().slice(0, 10) } },
+      links: {},
+      viewers: null,
+    })],
   ]
   const marketing: Grid = [['Дата', 'Источник', 'Потрачено, $', 'Показы', 'Клики', 'Лиды FB', '', 'Дата', 'Курс', '', settings[0][0], settings[0][1]]]
   for (let i = 0; i < Math.max(spend.length, rates.length, settings.length - 1); i++) {
@@ -420,7 +502,10 @@ function generate(): Map<string, Grid> {
     ['Звонки WhatsApp', waRows],
     ['Итоги', itogi],
     ['⚙ Оплаты', payRows],
+    ['⚙ Записи', zapRows],
+    ['Пользователи', users],
     ...monthSheets,
+    ...sobSheets,
     ['Реакция на лиды', [['Дата', '', '', 'Ответственный', '', 'Минут до набора', '', '', '', '', '', '', '', 'Окно'], ...react]],
     ['По дням', [['Дата', 'Хантер', '', '', '', '', '', '', '', 'Балл'], ...progressRows]],
   ])

@@ -1,0 +1,179 @@
+'use client'
+
+// Раздел CRM → «Хантеры», вид v2 — перенос утверждённого макета один к одному. Страница строится
+// HTML-строкой (lib/crm/hunters-v2-view.ts), поведение навешивается отдельно: так вёрстка и
+// пересчёт остаются теми же, что в макете, а не пересказом на JSX.
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { Hunter, HunterReport } from '@/lib/crm/types'
+import type { HvPatch } from '@/lib/crm/hunters-v2'
+import { renderHunters2 } from '@/lib/crm/hunters-v2-view'
+import { attachHunters2 } from './hunters-v2-behaviour'
+import { INTL_LOCALE, t } from '@/lib/i18n'
+import './hunters-v2.css'
+
+const post = (body: Record<string, unknown>) =>
+  fetch('/api/crm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+
+async function fetchReport(monthKey: string, fresh: boolean): Promise<HunterReport> {
+  const res = await fetch(`/api/crm?action=hunters&month=${monthKey}${fresh ? '&fresh=1' : ''}`)
+  if (!res.ok) throw new Error(String(res.status))
+  return (await res.json()) as HunterReport
+}
+
+export function HuntersV2({ monthKey }: { monthKey: string }) {
+  const [report, setReport] = useState<HunterReport | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
+  const [freezing, setFreezing] = useState(false)
+  const [msg, setMsg] = useState('')
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  // раскрытые группы и прочее состояние вида: страница перерисовывается после каждой правки
+  const uiRef = useRef<Record<string, unknown>>({})
+  const focusRef = useRef<string | null>(null)
+
+  const load = useCallback(async (fresh: boolean) => {
+    if (fresh) setRefreshing(true)
+    try {
+      setReport(await fetchReport(monthKey, fresh))
+    } catch {
+      setMsg(t('Не удалось загрузить данные. Обновите страницу.'))
+    } finally { setLoading(false); setRefreshing(false) }
+  }, [monthKey])
+
+  // смена месяца пересоздаёт раздел (key в crm-dashboard), поэтому здесь только первая загрузка
+  useEffect(() => {
+    let alive = true
+    fetchReport(monthKey, false)
+      .then(rep => { if (alive) setReport(rep) })
+      .catch(() => { if (alive) setMsg(t('Не удалось загрузить данные. Обновите страницу.')) })
+      .finally(() => { if (alive) setLoading(false) })
+    return () => { alive = false }
+  }, [monthKey])
+
+  const rememberFocus = () => {
+    const el = document.activeElement as HTMLElement | null
+    focusRef.current = rootRef.current?.contains(el) ? el?.closest('[data-fk]')?.getAttribute('data-fk') ?? null : null
+  }
+
+  const save = useCallback(async (patch: HvPatch): Promise<boolean> => {
+    try {
+      const res = await post({ action: 'saveHunterCfg', month: monthKey, ...patch })
+      if (!res.ok) return false
+      const out = (await res.json()) as { cfg?: HunterReport['cfg'] }
+      rememberFocus()
+      setReport(r => (r && out.cfg ? { ...r, cfg: out.cfg } : r))
+      // связь с аккаунтом и список «кто видит» меняют права и подписи связей — их считает сервер,
+      // поэтому отчёт перечитывается без спиннера
+      if (patch.links || patch.viewers) {
+        fetchReport(monthKey, false).then(fresh => { rememberFocus(); setReport(fresh) }).catch(() => {})
+      }
+      return true
+    } catch { return false }
+  }, [monthKey])
+
+  const saveNote = useCallback(async (text: string): Promise<boolean> => {
+    try {
+      const res = await post({ action: 'saveHunterNote', monthKey, note: text })
+      if (!res.ok) return false
+      rememberFocus()
+      setReport(r => (r ? { ...r, note: text } : r))
+      return true
+    } catch { return false }
+  }, [monthKey])
+
+  // состав меняет сам расчёт (кто в отчёте, доли ставки) — после записи месяц пересчитывается
+  const saveRoster = useCallback(async (list: Hunter[]): Promise<boolean> => {
+    try {
+      const res = await post({ action: 'saveHunters', hunters: list })
+      if (!res.ok) return false
+      await load(true)
+      return true
+    } catch { return false }
+  }, [load])
+
+  const freeze = useCallback(async () => {
+    setFreezing(true); setMsg('')
+    try {
+      const res = await post({ action: 'freezeHunters', monthKey, force: true })
+      const out = (await res.json()) as { status?: string }
+      // Сырые звонки прошлых месяцев уезжают в архивную таблицу: пересобрать снимок
+      // можно только пока они на месте, и прежний снимок при этом остаётся целым
+      setMsg(out.status === 'frozen' ? t('Снимок пересобран.')
+        : out.status === 'no-data' ? t('Пересобрать не из чего: звонки этого месяца уже в архиве. Прежний снимок остался как был.')
+        : out.status === 'kept' ? t('Звонков этого месяца в таблице уже меньше, чем в снимке, — часть ушла в архив. Прежний снимок остался как был.')
+        : t('Снимок не сохранён.'))
+      if (out.status === 'frozen') await load(true)
+    } finally { setFreezing(false) }
+  }, [monthKey, load])
+
+  const html = useMemo(() => (report ? renderHunters2(report, report.today) : ''), [report])
+
+  useLayoutEffect(() => {
+    const root = rootRef.current
+    if (!root || !report) return
+    const detach = attachHunters2(root, { report, save, saveNote, saveRoster, ui: uiRef.current })
+    const key = focusRef.current
+    focusRef.current = null
+    if (key) {
+      const el = root.querySelector<HTMLElement>(`[data-fk="${CSS.escape(key)}"]`)
+      if (el) {
+        el.focus()
+        if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+          const n = el.value.length
+          try { el.setSelectionRange(n, n) } catch {}
+        }
+      }
+    }
+    return detach
+  }, [html, report, save, saveNote, saveRoster])
+
+  if (loading) {
+    return (
+      <div className="flex items-center gap-2 py-16 justify-center text-sm" style={{ color: 'var(--text2)' }}>
+        <span className="w-4 h-4 rounded-full border-2 border-white/20 border-t-white/70 animate-spin" />
+        {t('Считаем звонки за месяц…')}
+      </div>
+    )
+  }
+  if (!report) {
+    return <div className="py-16 text-center text-sm" style={{ color: 'var(--text2)' }}>{msg}</div>
+  }
+
+  const monthOver = report.monthKey < report.today.slice(0, 7)
+  const btn = (busy: boolean) => ({
+    background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text)',
+    cursor: busy ? 'default' : 'pointer',
+  })
+
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-3 flex-wrap mb-2">
+        <div className="text-xs" style={{ color: 'var(--text2)' }}>
+          {t('Данные на {time}', { time: new Date(report.computedAt).toLocaleString(INTL_LOCALE, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) })}
+          {report.frozen && ` · ${t('месяц закрыт снимком')}`}
+        </div>
+        <div className="flex items-center gap-2">
+          {monthOver && report.access?.mgr && (
+            <button onClick={freeze} disabled={freezing} className="text-xs px-3 py-1.5 rounded-lg flex items-center gap-1.5"
+              title={report.frozen ? t('Нужно после изменения состава: снимок пересчитается по сырым звонкам, пока они не уехали в архив.') : undefined}
+              style={btn(freezing)}>
+              {freezing && <span className="w-3 h-3 rounded-full border-2 border-current/20 border-t-current animate-spin" />}
+              {freezing ? t('Фиксируем…') : report.frozen ? t('Пересобрать снимок') : t('Зафиксировать месяц')}
+            </button>
+          )}
+          <button onClick={() => load(true)} disabled={refreshing} className="text-xs px-3 py-1.5 rounded-lg flex items-center gap-1.5"
+            style={btn(refreshing)}>
+            {refreshing && <span className="w-3 h-3 rounded-full border-2 border-current/20 border-t-current animate-spin" />}
+            {refreshing ? t('Пересчитываем…') : t('Пересчитать')}
+          </button>
+        </div>
+      </div>
+      {msg && (
+        <div className="rounded-xl px-3 py-2 text-xs mb-2" style={{ background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text)' }}>
+          {msg}
+        </div>
+      )}
+      <div ref={rootRef} className="hv2" dangerouslySetInnerHTML={{ __html: html }} />
+    </div>
+  )
+}

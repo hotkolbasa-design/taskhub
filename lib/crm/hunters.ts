@@ -12,8 +12,8 @@ import type {
 
 // Звонки телефонии и собеседования живут в отдельных таблицах Globalos, не в той,
 // из которой считается воронка. У сервисного аккаунта доступ к обеим есть.
-const CALLS_SHEET = '1Nq7EmiXI6r6MYoxENGX0TmIc_Qfpr9yDAVutRfNPZF8'
-const SOB_SHEET = '1rticueeQT_WDFCLdAYeBEZSmQhWTfmYaVPmUdwKOYQQ'
+export const CALLS_SHEET = '1Nq7EmiXI6r6MYoxENGX0TmIc_Qfpr9yDAVutRfNPZF8'
+export const SOB_SHEET = '1rticueeQT_WDFCLdAYeBEZSmQhWTfmYaVPmUdwKOYQQ'
 
 const CACHE_SECONDS = 900
 
@@ -27,22 +27,22 @@ const NORM_FALLBACK: HunterNorm = {
   hours: 8, perHour: 10, firstDay: null,
 }
 
-const monthLabel = (monthKey: string) => {
+export const monthLabel = (monthKey: string) => {
   const [y, m] = monthKey.split('-').map(Number)
   return `${MONTHS[m - 1]} ${y}`
 }
 
 /** Сегодня по Алматы: сервер живёт в UTC, а рабочий день считается местным. */
-function todayAlmaty(): string {
+export function todayAlmaty(): string {
   return new Date(Date.now() + 5 * 3600 * 1000).toISOString().slice(0, 10)
 }
 
-const shortName = (full: string) => full.trim().split(/\s+/)[0]
-const num = (v: unknown): number => {
+export const shortName = (full: string) => full.trim().split(/\s+/)[0]
+export const num = (v: unknown): number => {
   const n = Number(String(v ?? '').replace('%', '').replace(',', '.').trim())
   return Number.isFinite(n) ? n : 0
 }
-const isWeekend = (iso: string) => {
+export const isWeekend = (iso: string) => {
   const wd = new Date(iso + 'T00:00:00Z').getUTCDay()
   return wd === 0 || wd === 6
 }
@@ -57,7 +57,7 @@ const median = (a: number[]): number | null => {
 // план недели целый: в отчёте записи и проведённые — только целые, «2 / 2 · 111 %» от плана 1,8 сбивает
 const weekPlan = (perWeek: number, ndays: number) => Math.round(perWeek * ndays / 5)
 
-function monthDays(monthKey: string): string[] {
+export function monthDays(monthKey: string): string[] {
   const [y, m] = monthKey.split('-').map(Number)
   const last = new Date(Date.UTC(y, m, 0)).getUTCDate()
   const out: string[] = []
@@ -124,7 +124,8 @@ async function readNormsSheet(monthKey: string): Promise<Norms> {
       // «Дни вне оценки» закрывают таблицу: ниже только легенда, и без остановки
       // её строки читались бы как имена хантеров
       if (name === 'Дни вне оценки') {
-        for (const part of String(row[col + 1] ?? '').split(/[,;]/)) {
+        // дни делятся запятой или точкой с запятой перед следующей датой: в причине сбоя свои запятые
+        for (const part of String(row[col + 1] ?? '').split(/[,;](?=\s*\d{1,2}\.\d{1,2})/)) {
           const [left, ...why] = part.split('—')
           const day = parseDmy(left.trim())
           if (day) out.except[day] = why.join('—').trim()
@@ -147,9 +148,10 @@ async function readNormsSheet(monthKey: string): Promise<Norms> {
   return out
 }
 
-type Itogi = {
+export type Itogi = {
   weeks: { label: string; from: string; to: string }[]
   value: (section: string, who: string, metric: string, week: number | null) => number
+  has: (section: string, who: string, metric: string) => boolean
   experts: string[]
 }
 
@@ -157,8 +159,8 @@ type Itogi = {
  * Лист «Итоги» таблицы собеседований: строки «<Имя> · назначено» в секциях
  * «Всего», «По экспертам», «По хантерам»; колонки — месяц и его недели (пн–сб).
  */
-async function readItogi(monthKey: string): Promise<Itogi> {
-  const empty: Itogi = { weeks: [], value: () => 0, experts: [] }
+export async function readItogi(monthKey: string): Promise<Itogi> {
+  const empty: Itogi = { weeks: [], value: () => 0, has: () => false, experts: [] }
   let rows: (string | number | boolean)[][] = []
   try { rows = await sheetValuesFrom(SOB_SHEET, 'Итоги', 'A1:CZ200', true) } catch { return empty }
 
@@ -197,6 +199,7 @@ async function readItogi(monthKey: string): Promise<Itogi> {
   return {
     weeks: weeks.map(({ label, from, to }) => ({ label, from, to })),
     experts,
+    has: (section, who, metric) => cells.has(`${section}|${who}|${metric}`),
     value: (section, who, metric, week) => {
       const arr = cells.get(`${section}|${who}|${metric}`)
       if (!arr) return 0

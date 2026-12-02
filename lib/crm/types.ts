@@ -247,6 +247,12 @@ export type HunterReport = {
   candidates: HunterCandidate[]          // есть в звонках или нормативах, но не в списке
   note: string                           // блок «Главное» — пишется руками в разделе
   frozen?: boolean                       // месяц закрыт снимком: сырые звонки уже в архиве
+  // Вид v2: собирается при каждом ответе, в снимок не входит
+  v2?: HvExtras
+  cfg?: HvConfig                         // у хантера — только его нормы, своя сетка, без связей и списка
+  accounts?: HvAccount[]                 // только руководителям
+  links?: Record<string, HvLink>         // только руководителям
+  access?: HvAccess
 }
 
 export type HunterStat = {
@@ -312,3 +318,77 @@ export type GroupSourceData = SourceData & { sources: string[] }
 
 export type SpendMap = Record<string, SpendRecord>
 export type RateMap = Record<string, number>
+
+// ── Раздел «Хантеры», вид v2 (макет утверждён 02.12.2026) ──────────────────────────────
+
+/** Число по дням месяца: ISO-дата → значение. */
+export type HvDayMap = Record<string, number>
+
+/**
+ * Норма и условия оплаты человека на месяц. Хранится по месяцам: поле, заданное в месяце,
+ * действует на весь этот месяц и на следующие, пока его не поменяют. null — «не задано».
+ */
+export type HvPersonCfg = {
+  dials?: number | null        // наборов в будний день (зачтённых, с WhatsApp)
+  talkMin?: number | null      // минут разговора в будний день
+  hours?: number | null        // часов с работой за день
+  perHour?: number | null      // наборов, чтобы час засчитался
+  dayStart?: number | null     // начало рабочего дня, минуты от полуночи
+  dayEnd?: number | null
+  book?: number | null         // план записей на консультацию
+  bookUnit?: 'week' | 'day'    // в неделю или в будний день
+  heldPct?: number | null      // доходимость, %
+  expBook?: number | null      // эксперту: назначено к нему в будний день
+  conduct?: string | null      // эксперту: проведено в будний день — «3» или «3–4»
+  salesWeek?: number | null    // эксперту: продаж в неделю
+  conv?: number | null         // эксперту: конверсия в продажу, %
+  base?: number | null         // хантеру: оклад за месяц
+  per?: number | null          // хантеру: за каждого, кто пришёл на консультацию
+  grid?: string                // хантеру: id сетки бонуса; '' — не выбрана, '0' — без бонуса
+}
+
+export type HvGrid = { id: string; name: string; steps: { from: number | null; sum: number | null }[] }
+
+/** Настройки раздела в ячейке K10 листа «МаркетингРасходы». */
+export type HvConfig = {
+  months: Record<string, { people?: Record<string, HvPersonCfg>; grids?: HvGrid[] }>
+  dates: Record<string, { start?: string | null; end?: string | null }>   // первый и последний рабочий день
+  links: Record<string, string>      // сотрудник CRM → id профиля TaskHub; '' — связь снята руками
+  viewers: string[] | null           // кто видит нормы и заработок всех; null — руководители (админы)
+}
+
+/** Лист месяца таблицы звонков, блок «ПЛАН И ФАКТ»: по нему сейчас платят. Только руководителям. */
+export type HvSheetPay = {
+  base: number | null; pay: number | null; hasPayRow: boolean
+  fact: number; wa: number; days: number; plan: number      // минуты и дни, как в листе
+}
+
+/** Данные таблицы «Собеседования» для вида v2: живые, этот лист не архивируется. */
+export type HvExtras = {
+  weeks: { from: string; to: string }[]                      // недели «Итогов», пн–сб
+  hunters: Record<string, {                                  // ключ — ФИО из состава
+    fromZap: boolean                                         // строк в «Итогах» нет — взято из листа месяца
+    weeks: { fact: number; held: number; prepay: number }[]
+    month: { booked: number; held: number; prepay: number }
+  }>
+  experts: Record<string, {                                  // ключ — имя эксперта, как в «Итогах»
+    booked: HvDayMap; held: HvDayMap; prepay: HvDayMap       // лист месяца, «<Имя> · итоги»
+    done: HvDayMap; zapBooked: HvDayMap                      // «⚙ Записи»: ✅ и 💵 / всё, кроме 🔄
+    sales: HvDayMap                                          // «⚙ Оплаты» по дню оплаты
+    salesPrev: number                                        // из них — с консультаций прошлых месяцев
+  }>
+  bookedTo: Record<string, Record<string, number>>           // хантер (имя) → эксперт → записей за месяц
+  sheetPay: Record<string, HvSheetPay>
+}
+
+/** Аккаунт TaskHub с доступом к CRM — для связи с сотрудником и списка «кто видит». */
+export type HvAccount = { id: string; name: string; sub: string; admin: boolean }
+
+/** Связь сотрудника CRM с аккаунтом: full — совпали имя и фамилия, name — только имя, none — не подобран. */
+export type HvLink = { account: string | null; status: 'full' | 'name' | 'none' | 'manual'; note: string }
+
+export type HvAccess = {
+  mgr: boolean                 // видит нормы, условия оплаты и заработок всех
+  me: string | null            // сотрудник CRM, связанный с текущим аккаунтом
+  self: string                 // id текущего аккаунта
+}

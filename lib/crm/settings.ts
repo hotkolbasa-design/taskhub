@@ -5,7 +5,7 @@
 import { sheetValues, updateRange } from './sheets'
 import { DEFAULT_PAY, DEFAULT_ROLES } from './hunter-pay'
 import { normalizePlan } from './plan'
-import type { MergedGroup, MonthPlan, Hunter, HunterSettings, HunterPay, HunterRoles, HunterNorm } from './types'
+import type { MergedGroup, MonthPlan, Hunter, HunterSettings, HunterPay, HunterRoles, HunterNorm, HvConfig } from './types'
 
 const SHEET = 'МаркетингРасходы'
 
@@ -141,4 +141,23 @@ export async function saveMonthPlan(monthKey: string, plan: MonthPlan): Promise<
   const plans = await getMonthPlans()
   plans[monthKey] = normalizePlan(plan)
   await updateRange(SHEET, 'K3:L3', [['monthPlans', JSON.stringify(plans)]])
+}
+
+// Нормы, условия оплаты, сетки бонуса, даты работы, связи с аккаунтами и список «кто видит» —
+// раздел «Хантеры» v2 (K10:L10). Имена людей — только здесь, не в коде
+export const EMPTY_HV_CONFIG: HvConfig = { months: {}, dates: {}, links: {}, viewers: null }
+
+export async function getHunterConfig(): Promise<HvConfig> {
+  try {
+    const values = await sheetValues(SHEET, 'K10:L10')
+    if (values[0]?.[0] === 'hunterConfig' && values[0]?.[1]) {
+      const raw = JSON.parse(String(values[0][1])) as Partial<HvConfig>
+      return { months: raw.months ?? {}, dates: raw.dates ?? {}, links: raw.links ?? {}, viewers: raw.viewers ?? null }
+    }
+  } catch {}
+  return structuredClone(EMPTY_HV_CONFIG)
+}
+
+export async function saveHunterConfig(config: HvConfig): Promise<void> {
+  await updateRange(SHEET, 'K10:L10', [['hunterConfig', JSON.stringify(config)]], 'RAW')
 }

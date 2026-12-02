@@ -71,7 +71,7 @@ async function webhookBase(): Promise<string> {
   return data.value.replace(/\/$/, '')
 }
 
-async function bitrix<T>(method: string, params: Record<string, string>): Promise<T> {
+export async function bitrix<T>(method: string, params: Record<string, string>): Promise<T> {
   const base = await webhookBase()
   const res = await fetch(`${base}/${method}.json?${new URLSearchParams(params)}`, { cache: 'no-store' })
   const body = await res.json()

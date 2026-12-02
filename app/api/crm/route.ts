@@ -6,7 +6,8 @@ import { readSnapshot, writeSnapshot, deleteSnapshot } from '@/lib/crm/snapshots
 import { saveSpendValue, saveRateValue } from '@/lib/crm/spend'
 import { getExcludedSources, saveExcludedSources, saveMergedGroups, saveMonthPlan } from '@/lib/crm/settings'
 import { normalizePlan } from '@/lib/crm/plan'
-import { getHunterReport, freezeHunterMonth } from '@/lib/crm/hunters'
+import { freezeHunterMonth } from '@/lib/crm/hunters'
+import { getHunterReportV2, withAccess, isHunterMgr, patchHunterConfig, type HvPatch } from '@/lib/crm/hunters-v2'
 import { saveHunterSettings, saveHunterNote, saveHunters } from '@/lib/crm/settings'
 import { readSheetRows } from '@/lib/crm/read-sheet'
 import { getMonthDays, isTestTitle } from '@/lib/crm/utils'
@@ -21,16 +22,16 @@ import { demoReadOnlyResponse } from '@/lib/demo/read-only-server'
 
 // proxy.ts не проверяет /api/*, поэтому права проверяются здесь: до 24.10.2026 цифры CRM,
 // отчёт по хантерам и правка планов были доступны без входа любому, кто знает адрес
-async function allowed(): Promise<boolean> {
+async function crmUser(): Promise<string | null> {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return false
+  if (!user) return null
   const { data: profile } = await createAdminClient()
     .from('profiles')
     .select('role, status, position, department')
     .eq('id', user.id)
     .maybeSingle()
-  return !!profile && profile.status === 'active' && canAccessCrm(profile)
+  return !!profile && profile.status === 'active' && canAccessCrm(profile) ? user.id : null
 }
 
 const denied = () => NextResponse.json({ error: t('Нет доступа к CRM') }, { status: 401 })
@@ -47,7 +48,8 @@ const syncStudentsThrottled = unstable_cache(
 )
 
 export async function GET(req: NextRequest) {
-  if (!(await allowed())) return denied()
+  const userId = await crmUser()
+  if (!userId) return denied()
   const { searchParams } = new URL(req.url)
   const action = searchParams.get('action')
 
@@ -77,7 +79,8 @@ export async function GET(req: NextRequest) {
       const month = searchParams.get('month')
       if (!month) return NextResponse.json({ error: 'month required' }, { status: 400 })
       if (searchParams.get('fresh') === '1') revalidateTag(`crm-hunters:${month}`, 'max')
-      return NextResponse.json(await getHunterReport(month))
+      // деньги, связи аккаунтов и список «кто видит» — по правам человека, вне общего кэша
+      return NextResponse.json(await withAccess(await getHunterReportV2(month), userId))
     }
 
     if (action === 'students') {
@@ -123,7 +126,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  if (!(await allowed())) return denied()
+  const userId = await crmUser()
+  if (!userId) return denied()
   // все POST здесь — запись: заморозка, планы, расходы, группы источников
   if (isDemoReadOnly()) return demoReadOnlyResponse()
   try {
@@ -170,6 +174,20 @@ export async function POST(req: NextRequest) {
     }
     // Ставки оплаты и планы хантеров: сумма зарплаты лежит внутри отчёта,
     // поэтому после правки кэш месяца сбрасывается — иначе на экране старая сумма
+    // Нормы, деньги, состав и заметка раздела «Хантеры» — только руководителям из списка «кто видит»
+    const hunterWrites = ['saveHunterCfg', 'saveHunterSettings', 'saveHunters', 'saveHunterNote']
+    if (hunterWrites.includes(action) && !(await isHunterMgr(userId))) {
+      return NextResponse.json({ error: t('Менять настройки хантеров могут только руководители') }, { status: 403 })
+    }
+    if (action === 'saveHunterCfg') {
+      const patch = body as HvPatch & { action: string }
+      const cfg = await patchHunterConfig({
+        month: patch.month, people: patch.people, grids: patch.grids,
+        dates: patch.dates, links: patch.links, viewers: patch.viewers,
+      })
+      if (patch.month) revalidateTag(`crm-hunters:${patch.month}`, 'max')
+      return NextResponse.json({ ok: true, cfg })
+    }
     if (action === 'saveHunterSettings') {
       await saveHunterSettings(body.settings ?? {})
       if (body.monthKey) revalidateTag(`crm-hunters:${body.monthKey}`, 'max')

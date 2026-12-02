@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom'
 import { OverviewView } from './overview-view'
 import { PlanView } from './plan-view'
 import { ChannelsView } from './channels-table'
-import { HuntersView } from './hunters-view'
+import { HuntersV2 } from './hunters-v2'
 import StudentsView from './students-view'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -1440,7 +1440,7 @@ export default function CrmDashboard() {
             {tab === 'obzor' && <OverviewView data={data} onGoMarketing={() => setTab('marketing')} onGoPlan={() => setTab('plan')} />}
             {tab === 'plan' && <PlanView data={data} onSavePlan={handleSavePlan} />}
             {tab === 'kanaly' && <ChannelsView data={data} excluded={excluded} />}
-            {tab === 'hantery' && <HuntersView monthKey={selectedMonth} />}
+            {tab === 'hantery' && <HuntersV2 key={selectedMonth} monthKey={selectedMonth} />}
             {tab === 'voronki' && <VoronkiView data={data} />}
             {tab === 'ucheniki' && <StudentsView monthKey={selectedMonth} />}
             {tab === 'marketing' && <MarketingView data={data} excluded={excluded} onToggleExcluded={handleToggleExcluded} onSave={handleSaveSpend} onSaveRate={handleSaveRate} onReload={handleReload} />}
