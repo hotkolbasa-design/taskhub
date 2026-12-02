@@ -4,6 +4,7 @@ import { getHunters, getHunterSettings, getHunterNotes, getHunterNorms, saveHunt
 import { isDemoReadOnly } from '@/lib/demo/read-only'
 import { computePay, DEFAULT_PAY } from './hunter-pay'
 import { readSnapshot, writeSnapshot } from './snapshots'
+import { readCallsCopy, saveCallsCopy, hasMonthCalls, type CallsRaw } from './calls-copy'
 import { serialToDateKey } from './utils'
 import type {
   ExpertCard, HunterCandidate, HunterCard, HunterDayStat, HunterNorm, HunterReport, HunterWeek,
@@ -229,30 +230,45 @@ async function readPayments(monthKey: string): Promise<{ byHunter: Record<string
 // Имя в листе WhatsApp пишут руками и по-разному («Имя», «имя Ф.»): сходится по первому слову
 const waKey = (name: string) => shortName(name).toLowerCase().replace(/ё/g, 'е')
 
-/** Звонки WhatsApp вносятся руками: телефония их не видит, но работа это та же. Ключ — waKey(имя). */
-async function readWhatsapp(monthKey: string): Promise<Record<string, { count: number; minutes: number }>> {
-  const out: Record<string, { count: number; minutes: number }> = {}
-  let rows: (string | number | boolean)[][] = []
-  try { rows = await sheetValuesFrom(CALLS_SHEET, 'Звонки WhatsApp', 'A4:F') } catch { return out }
+type WaDay = { n: number; min: number; talks: number; talks60: number }
+
+/** Звонки WhatsApp вносятся руками: телефония их не видит, но работа это та же. Ключ — waKey(имя), затем день. */
+function parseWhatsapp(rows: (string | number | boolean)[][], monthKey: string): Record<string, Record<string, WaDay>> {
+  const out: Record<string, Record<string, WaDay>> = {}
   for (const r of rows) {
     const serial = Number(r?.[0])
     if (!Number.isFinite(serial) || serial < 1000) continue
-    if (!serialToDateKey(Math.floor(serial)).startsWith(monthKey)) continue
+    const date = serialToDateKey(Math.floor(serial))
+    if (!date.startsWith(monthKey)) continue
     const who = String(r[1] ?? '').trim()
     if (!who) continue
     // длительность вписывают словами: «8 мин», «180 сек», «1,5 мин» — число достаём из строки
     const raw = String(r[4] ?? '').trim()
     const value = num((raw.replace(',', '.').match(/[\d.]+/) ?? ['0'])[0])
     const minutes = raw.includes('сек') ? value / 60 : value
-    const key = waKey(who)
-    out[key] ??= { count: 0, minutes: 0 }
-    out[key].count++
-    out[key].minutes += minutes
+    // «Да» в столбце D — дозвонился, разговор был
+    const yes = String(r[3] ?? '').trim().toLowerCase() === 'да'
+    const day = ((out[waKey(who)] ??= {})[date] ??= { n: 0, min: 0, talks: 0, talks60: 0 })
+    day.n++
+    day.min += minutes
+    if (yes) { day.talks++; if (minutes >= 1) day.talks60++ }
   }
   return out
 }
 
-export async function computeHunters(monthKey: string): Promise<HunterReport> {
+/** Сырые строки таблицы звонков. «Пользователи» нужны только копии месяца — расчёт их не читает. */
+async function readCallsLive(withUsers = false): Promise<CallsRaw> {
+  const none: (string | number | boolean)[][] = []
+  const [calls, wa, users] = await Promise.all([
+    sheetValuesFrom(CALLS_SHEET, 'Звонки', 'A2:L').catch(() => none),
+    sheetValuesFrom(CALLS_SHEET, 'Звонки WhatsApp', 'A4:F').catch(() => none),
+    withUsers ? sheetValuesFrom(CALLS_SHEET, 'Пользователи', 'A1:C').catch(() => none) : none,
+  ])
+  return { calls, wa, users }
+}
+
+/** raw — строки звонков, если они уже прочитаны или взяты из копии закрытого месяца. */
+export async function computeHunters(monthKey: string, raw?: CallsRaw): Promise<HunterReport> {
   const today = todayAlmaty()
   const days = monthDays(monthKey)
   const weekdays = days.filter(d => !isWeekend(d))
@@ -260,17 +276,18 @@ export async function computeHunters(monthKey: string): Promise<HunterReport> {
   const hunterList = await getHunters()
   const names = new Set(hunterList.map(h => h.name))
 
-  const [calls, norms, itogi, payments, wa, settings, notes] = await Promise.all([
-    sheetValuesFrom(CALLS_SHEET, 'Звонки', 'A2:L').catch(() => []),
+  const [src, norms, itogi, payments, settings, notes] = await Promise.all([
+    raw ?? readCallsLive(),
     readNorms(monthKey),
     readItogi(monthKey),
     readPayments(monthKey),
-    readWhatsapp(monthKey),
     getHunterSettings(),
     getHunterNotes(),
   ])
+  const calls = src.calls
+  const wa = parseWhatsapp(src.wa, monthKey)
 
-  type Agg = HunterDayStat & { _err: number[]; _sec: number }
+  type Agg = HunterDayStat & { _err: number[]; _sec: number; _hr: number[]; _t0: number | null; _t1: number | null }
   const byName = new Map<string, Map<string, Agg>>()
   const groups = new Map<string, { talk: number; self: number; err: number; miss: number }>()
   const errNumbers = new Map<string, Map<string, number>>()
@@ -282,7 +299,8 @@ export async function computeHunters(monthKey: string): Promise<HunterReport> {
     let d = m.get(date)
     if (!d) {
       d = { date, out: 0, inAns: 0, self: 0, err: 0, official: 0, real: 0,
-            talks: 0, talks60: 0, talkMin: 0, evaluable: false, _err: [], _sec: 0 }
+            talks: 0, talks60: 0, talkMin: 0, evaluable: false, _err: [], _sec: 0,
+            _hr: new Array(24).fill(0), _t0: null, _t1: null }
       m.set(date, d)
     }
     return d
@@ -317,6 +335,14 @@ export async function computeHunters(monthKey: string): Promise<HunterReport> {
     // У непринятого входящего тоже бывает длительность — это ожидание на линии, не работа
     if (outgoing || answered) d._sec += sec
     if (outcome === 'Разговор') { d.talks++; if (sec >= 60) d.talks60++ }
+    // Наборы по часам и первый-последний звонок дня — для часов с работой и перерыва,
+    // как dialsByHourMonth_ таблицы звонков: в часы не идёт только сброшенный самим
+    const tod = Math.min(86399, Math.round((serial - Math.floor(serial)) * 86400))
+    if (outgoing ? !self : answered) d._hr[Math.floor(tod / 3600)]++
+    if (outgoing || answered) {
+      d._t0 = d._t0 === null ? tod : Math.min(d._t0, tod)
+      d._t1 = d._t1 === null ? tod : Math.max(d._t1, tod)
+    }
 
     if (outgoing) {
       d.out++
@@ -346,18 +372,22 @@ export async function computeHunters(monthKey: string): Promise<HunterReport> {
     // Секунды за месяц — без округления по дням: по ним считается оклад, и сумма должна
     // сходиться с листом отдела до тенге
     let talkSecTotal = 0
+    const waDays = wa[waKey(h.name)] ?? {}
     const dayStats: HunterDayStat[] = days.map(date => {
       const a = got.get(date)
       let base: HunterDayStat
       if (a) {
-        const { _err, _sec, ...rest } = a
+        const { _err, _sec, _hr, _t0, _t1, ...rest } = a
         void _err
         talkSecTotal += _sec
         base = { ...rest, official: a.out + a.inAns - a.self, real: a.out - a.self - a.err,
-                 talkMin: Math.round(_sec / 6) / 10, evaluable: false }
+                 talkMin: Math.round(_sec / 6) / 10, evaluable: false,
+                 sec: _sec, hr: _hr, t0: _t0, t1: _t1 }
       } else {
         base = { date, out: 0, inAns: 0, self: 0, err: 0, official: 0, real: 0, talks: 0, talks60: 0, talkMin: 0, evaluable: false }
       }
+      const w = waDays[date]
+      if (w) Object.assign(base, { waN: w.n, waMin: w.min, waTalks: w.talks, waTalks60: w.talks60 })
       base.evaluable = !isWeekend(date) && date < today && !(date in norms.except)
         && (!norm.firstDay || date >= norm.firstDay)
       return base
@@ -410,7 +440,7 @@ export async function computeHunters(monthKey: string): Promise<HunterReport> {
       errNums: errNums.size,
       errTop: errNums.size ? Math.max(...errNums.values()) : 0,
       errGapSec: median(gaps),
-      wa: wa[waKey(h.name)] ?? { count: 0, minutes: 0 },
+      wa: { count: sum(d => d.waN ?? 0), minutes: sum(d => d.waMin ?? 0) },
       weeks,
       bookFact: weeks.filter(w => w.done && w.plan !== null).reduce((s, w) => s + w.fact, 0),
       bookPlan: weeks.filter(w => w.done && w.plan !== null).reduce((s, w) => s + (w.plan ?? 0), 0),
@@ -505,11 +535,21 @@ function dialsOf(report: HunterReport, names: Set<string>): number {
  */
 export async function freezeHunterMonth(
   monthKey: string, mode: 'once' | 'refresh' = 'once',
-): Promise<{ status: string; hunters?: number; dials?: number; was?: number }> {
+): Promise<{
+  status: string; hunters?: number; dials?: number; was?: number
+  from?: 'live' | 'copy'; copy?: { status: string; calls?: number; was?: number; chars?: number; message?: string }
+}> {
   if (!monthEnded(monthKey)) return { status: 'month-not-ended' }
   const old = (await readSnapshot(`hunters:${monthKey}`)) as unknown as HunterReport | null
   if (old && mode === 'once') return { status: 'already-frozen' }
-  const report = await computeHunters(monthKey)
+  // Строки месяца уже уехали в архив — пересчёт идёт по копии, снятой при прошлой фиксации
+  let raw = await readCallsLive(true)
+  let from: 'live' | 'copy' = 'live'
+  if (!hasMonthCalls(raw, monthKey)) {
+    const copy = await readCallsCopy(monthKey).catch(() => null)
+    if (copy) { raw = copy; from = 'copy' }
+  }
+  const report = await computeHunters(monthKey, raw)
   if (!report.hunters.some(h => h.officialTotal > 0)) return { status: 'no-data' }
   if (old?.hunters) {
     const both = new Set(report.hunters.map(h => h.name).filter(n => old.hunters.some(o => o.name === n)))
@@ -517,7 +557,11 @@ export async function freezeHunterMonth(
     if (dials < was) return { status: 'kept', dials, was }
   }
   await writeSnapshot(`hunters:${monthKey}`, report)
-  return { status: 'frozen', hunters: report.hunters.length, dials: report.hunters.reduce((s, h) => s + h.officialTotal, 0) }
+  // Копия — вместе со снимком и с той же защитой от неполных строк; ошибка копии снимок не отменяет
+  const copy = from === 'live'
+    ? await saveCallsCopy(monthKey, raw).catch((e: unknown) => ({ status: 'error', message: e instanceof Error ? e.message : String(e) }))
+    : { status: 'from-copy' }
+  return { status: 'frozen', from, copy, hunters: report.hunters.length, dials: report.hunters.reduce((s, h) => s + h.officialTotal, 0) }
 }
 
 /**

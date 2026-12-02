@@ -50,9 +50,10 @@ export async function writeSnapshot(monthKey: string, data: unknown): Promise<vo
 
   const now = new Date().toISOString()
   // [monthKey, now, 'system', chunk0, chunk1, ...]
-  // Pad with nulls up to MAX_COLS so previous stale chunks are overwritten
+  // Хвост — пустыми строками, не null: null API пропускает, и куски прежнего, более длинного
+  // снимка остались бы в строке — склеенный JSON не разобрался бы, и месяц показал бы нули
   const dataValues: (string | null)[] = [monthKey, now, 'system', ...chunks]
-  while (dataValues.length < MAX_COLS) dataValues.push(null)
+  while (dataValues.length < MAX_COLS) dataValues.push('')
   const rowValues = dataValues.slice(0, MAX_COLS)  // cap at Z
 
   // Только RAW: с USER_ENTERED ключ «2026-09» Google превращает в дату (46266),

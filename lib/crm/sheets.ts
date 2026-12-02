@@ -108,3 +108,27 @@ export async function sheetValuesFrom(
   })
   return (res.data.values ?? []) as (string | number | boolean)[][]
 }
+
+/**
+ * Служебный лист TaskHub в таблице CRM: создаётся, если его нет, и расширяется до нужного
+ * числа столбцов — запись за край сетки Google отклоняет.
+ */
+export async function ensureSheet(name: string, columns: number): Promise<void> {
+  if (isDemo()) { assertDemoWritable(); return }
+  const sheets = getClient()
+  const meta = await sheets.spreadsheets.get({ spreadsheetId: ID(), fields: 'sheets.properties' })
+  const found = meta.data.sheets?.find(s => s.properties?.title === name)?.properties
+  if (found) {
+    const have = found.gridProperties?.columnCount ?? 0
+    if (have >= columns || found.sheetId === undefined || found.sheetId === null) return
+    await sheets.spreadsheets.batchUpdate({
+      spreadsheetId: ID(),
+      requestBody: { requests: [{ appendDimension: { sheetId: found.sheetId, dimension: 'COLUMNS', length: columns - have } }] },
+    })
+    return
+  }
+  await sheets.spreadsheets.batchUpdate({
+    spreadsheetId: ID(),
+    requestBody: { requests: [{ addSheet: { properties: { title: name, gridProperties: { rowCount: 50, columnCount: columns } } } }] },
+  })
+}
