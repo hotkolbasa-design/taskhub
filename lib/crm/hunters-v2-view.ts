@@ -56,13 +56,24 @@ function bar(p: number | null | undefined): string {
   return `<div class="track"><div class="fill ${status(p)[0]}" style="width:${barWidth(p)}%"></div><div class="tick"></div></div>`
 }
 
-/** Строка карточки «план и факт»: подпись, факт против плана, полоса до 125%. Без плана — без значка и полосы. */
-function metric(label: string, fact: string, plan: string | null, p: number | null, notes: string[] = [], sub = ''): string {
+/** Кусок карточки и сколько строк общей сетки он занимает. */
+type Block = { html: string; rows: number }
+
+/**
+ * Показатель карточки «план и факт»: подпись, факт против плана, полоса до 125%, заметки. Без плана — без значка и полосы.
+ * Строк у всех хантеров поровну: пустая заметка держит место, иначе полосы соседних карточек разъезжаются по высоте.
+ */
+function metric(label: string, fact: string, plan: string | null, p: number | null, notes: string[] = [], sub = '',
+  noPlan = t('норма не задана')): Block {
+  const rows = 3 + notes.length
   const subH = sub ? `<span class="m-s">${sub}</span>` : ''
   const head = plan == null
-    ? `<div class="m-v"><b>${fact}</b><span class="m-p">${t('норма не задана')}</span></div>`
+    ? `<div class="m-v"><b>${fact}</b><span class="m-p">${noPlan}</span></div><div></div>`
     : `<div class="m-v"><b>${fact}</b><span class="m-p">/ ${plan}</span>${mark(p)}</div>${bar(p)}`
-  return `<div class="m"><div class="m-l">${esc(label)}${subH}</div>${head}${notes.map(x => `<div class="m-n">${x}</div>`).join('')}</div>`
+  return {
+    rows,
+    html: `<div class="m" style="--r:${rows}"><div class="m-l">${esc(label)}${subH}</div>${head}${notes.map(x => `<div class="m-n">${x}</div>`).join('')}</div>`,
+  }
 }
 
 /** «в 17 днях из 21» — предложный падеж: в 1 дне, в 21 дне, в остальных — днях. */
@@ -359,28 +370,25 @@ function card(c: Ctx, h: Person): string {
   const mplan = p.dials ? p.dials * nd || 1 : null
   const dials = metric(t('В среднем наборов в будний день'), fmt(s.offAvg), p.dials ? fmt(p.dials) : null,
     p.dials ? s.offAvg / p.dials : null, [
-      ...(p.dials ? [daysOk(s.offOk, nd)] : []),
+      p.dials ? daysOk(s.offOk, nd) : '',
       t('из них дошли до телефона клиента: {n} в день', { n: fmt(s.realAvg) }),
       monthLine(fmt(s.offTotal), mplan == null ? null : fmt(mplan), mplan ? s.offTotal / mplan : null),
-      ...(wn ? [t('в том числе по WhatsApp: {n}', { n: nbsp(wn, 'звонок', 'звонка', 'звонков') })] : []),
+      wn ? t('в том числе по WhatsApp: {n}', { n: nbsp(wn, 'звонок', 'звонка', 'звонков') }) : '',
     ])
 
   const tplan = p.talkMin ? p.talkMin * nd || 1 : null
   const talk = metric(t('Средняя длительность разговоров в день'), hm(s.talkAvg), p.talkMin ? hm(p.talkMin) : null,
     p.talkMin ? s.talkAvg / p.talkMin : null, [
-      ...(p.talkMin ? [daysOk(s.talkOk, nd)] : []),
+      p.talkMin ? daysOk(s.talkOk, nd) : '',
       monthLine(hm(s.talkTotal), tplan == null ? null : hm(tplan), tplan ? s.talkTotal / tplan : null),
-      ...(wn ? [t('в том числе по WhatsApp: {time}', { time: hm(wm) })] : []),
+      wn ? t('в том числе по WhatsApp: {time}', { time: hm(wm) }) : '',
     ])
 
-  const hn = [t('перерыв между звонками в среднем: {brk}, справочно', { brk: brk(s.brkAvg) })]
-  const hoursLabel = t('В среднем часов с работой в будний день')
-  const hours = p.hours
-    ? metric(hoursLabel, fmt(s.hrsAvg), t('{n} из {span}', { n: num1(p.hours), span: p.span }), s.hrsAvg / p.hours,
-      [daysOk(s.hrsOk, nd), ...hn])
-    : `<div class="m"><div class="m-l">${esc(hoursLabel)}</div><div class="m-v"><b>${fmt(s.hrsAvg)}</b>`
-      + `<span class="m-p">${t('из {span} · норма не задана', { span: p.span })}</span></div>`
-      + hn.map(x => `<div class="m-n">${x}</div>`).join('') + '</div>'
+  const hours = metric(t('В среднем часов с работой в будний день'), fmt(s.hrsAvg),
+    p.hours ? t('{n} из {span}', { n: num1(p.hours), span: p.span }) : null, p.hours ? s.hrsAvg / p.hours : null, [
+      p.hours ? daysOk(s.hrsOk, nd) : '',
+      t('перерыв между звонками в среднем: {brk}, справочно', { brk: brk(s.brkAvg) }),
+    ], '', t('из {span} · норма не задана', { span: p.span }))
 
   const wl = s.closed
   const period = wl.length ? span2(wl[0].ca, wl[wl.length - 1].cb) : ''
@@ -401,7 +409,8 @@ function card(c: Ctx, h: Person): string {
   const rate = bf ? hd / bf : 0
   const conv = hd ? pp / hd : 0
   const HELD = p.held
-  const fun = `<div class="fun" aria-label="${esc(t('Сколько записанных пришли на консультацию'))}">`
+  const FUN_ROWS = 4 // заголовок, «Записали», «Пришли», «Внесли предоплату»
+  const fun = `<div class="fun" style="--r:${FUN_ROWS}" aria-label="${esc(t('Сколько записанных пришли на консультацию'))}">`
     + `<div class="fun-t">${t('Сколько записанных пришли')}<small>${t('те же закрытые недели')}</small></div>`
     + `<div class="fs"><div class="fs-top"><span>${t('Записали')}</span><b>${fmt(bf)}</b></div>`
     + '<div class="fb"><i style="width:100%"></i></div></div>'
@@ -414,8 +423,10 @@ function card(c: Ctx, h: Person): string {
     + `<div class="fs"><div class="fs-top"><span>${t('Внесли предоплату')}</span><span><b>${fmt(pp)}</b> · ${pct(conv)}</span></div>`
     + `<div class="fb"><i style="width:${(bf ? pp / bf * 100 : 0).toFixed(1)}%"></i></div>`
     + `<div class="fs-n">${t('из пришедших; продаёт эксперт, хантеру не в норму')}</div></div></div>`
-  return `<article class="card"><div class="card-h"><h3>${esc(h.short)}</h3><div class="tags">${tagH}</div></div>`
-    + `${dials}${talk}${hours}${book}${fun}</article>`
+  const blocks: Block[] = [dials, talk, hours, book, { html: fun, rows: FUN_ROWS }]
+  return `<article class="card" style="--r:${1 + blocks.reduce((a, b) => a + b.rows, 0)}">`
+    + `<div class="card-h"><h3>${esc(h.short)}</h3><div class="tags">${tagH}</div></div>`
+    + `${blocks.map(b => b.html).join('')}</article>`
 }
 
 // ── наборы, разговор и часы по дням: клетки-плитки ───────────────────────────────
@@ -1354,7 +1365,7 @@ export function renderHunters2(report: HunterReport, today: string): string {
     `<section><h2>${title}</h2><p class="lead">${lead}</p>${has ? heat(c, kind) + heatLegend(c, kind) : none}</section>`
   return main(c)
     + `<section><h2>${t('План и факт за месяц')}</h2><p class="lead">${t('Норма спрашивается за каждый прошедший будний день, включая день сбоя телефонии: недобор хантер добирает в другие дни. Черта на полосе — 100% плана.')}</p>`
-    + (has ? `<div class="cards">${c.hunters.map(h => card(c, h)).join('')}</div>` : none) + '</section>'
+    + (has ? `<div class="cards pf">${c.hunters.map(h => card(c, h)).join('')}</div>` : none) + '</section>'
     + heatSec(t('Наборы по дням'), t('Сколько наборов хантер сделал в каждый будний день против дневной нормы. Наведите на клетку — там разбивка звонков за день.'), 'dials')
     + heatSec(t('Время разговора по дням'), t('Сколько минут хантер проговорил с клиентами за будний день, часы:минуты, против дневной нормы.'), 'talk')
     + heatSec(t('Часы с работой по дням'), t('Сколько часов рабочего дня хантер действительно звонил. Норму наборов можно набрать рывком за пару часов — эта таблица показывает, был ли он на линии весь день. Справа от «Среднего», серой плиткой — средний перерыв между звонками.'), 'hours')

@@ -48,6 +48,11 @@
 .hv2 .fb i{position:absolute;left:0;top:0;bottom:0;background:var(--accent);border-radius:3px}
 .hv2 .fb u{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--text);opacity:.5;border-radius:1px}
 .hv2 .fs-n{font-size:12px;color:var(--text2);margin-top:2px}
+/* «План и факт»: строки всех карточек ряда — одна общая сетка, поэтому полосы стоят на одной высоте */
+.hv2 .cards.pf{row-gap:0;margin-top:0}
+.hv2 .pf .card{margin-top:12px}
+.hv2 .pf .card,.hv2 .pf .m,.hv2 .pf .fun{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:subgrid;grid-row:span var(--r)}
+.hv2 .pf .m-n:empty,.hv2 .pf .fun-t{margin:0}
 .hv2 .foot{font-size:12px;color:var(--text2);margin:12px 0 0;border-top:1px solid var(--border);padding-top:8px}
 .hv2 .norms{border-collapse:separate;border-spacing:0;font-size:13px;margin:6px 8px 8px}
 .hv2 .norms td{width:148px}
