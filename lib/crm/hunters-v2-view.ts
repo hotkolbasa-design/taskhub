@@ -439,9 +439,11 @@ function card(c: Ctx, h: Person): string {
   if (s.bookNext) pnote += t('; записей на следующие недели: {n}', { n: fmt(s.bookNext) })
   const bf = s.bookFact
   const bpl = wl.length ? s.bookPlan : null
-  const book = metric(t('Записи на консультацию'), fmt(bf), bpl == null ? null : fmt(bpl), bpl == null ? null : bpl ? bf / bpl : 0,
+  const n0 = (n: number) => (s.weeks.length ? fmt(n) : '—')   // нет недель — нет данных, а не ноль
+  const book = metric(t('Записи на консультацию'), n0(bf), bpl == null ? null : fmt(bpl), bpl == null ? null : bpl ? bf / bpl : 0,
     [pnote], live ? t('{period}, на текущий момент', { period }) : period,
-    wl.length ? t('норма не задана') : t('ещё не работал(-а)'), pace(bf, bpl, s.bookLeft))
+    wl.length ? t('норма не задана') : !s.weeks.length ? t('нет данных из таблицы собеседований')
+      : s.weeks.some(w => w.works) ? t('неделя ещё не началась') : t('ещё не работал(-а)'), pace(bf, bpl, s.bookLeft))
 
   const hd = s.bookHeld
   const pp = s.bookPrepay
@@ -450,16 +452,16 @@ function card(c: Ctx, h: Person): string {
   const FUN_ROWS = 4 // заголовок, «Записали», «Пришли», «Внесли предоплату»
   const fun = `<div class="fun" style="--r:${FUN_ROWS}" aria-label="${esc(t('Сколько записанных пришли на консультацию'))}">`
     + `<div class="fun-t">${t('Сколько записанных пришли')}<small>${live ? t('за те же дни, на текущий момент') : t('за те же дни')}</small></div>`
-    + `<div class="fs"><div class="fs-top"><span>${t('Записали')}</span><b>${fmt(bf)}</b></div>`
+    + `<div class="fs"><div class="fs-top"><span>${t('Записали')}</span><b>${n0(bf)}</b></div>`
     + `<div class="fb"><i style="width:${bf ? 100 : 0}%"></i></div></div>`
     + `<div class="fs"><div class="fs-top"><span>${t('Пришли')}</span>`
-    + `<span class="nw"><b>${fmt(hd)}</b>${bf ? ` · ${mark(null, rate, true, pace(hd, HELD ? HELD * bf : null, s.bookAhead))}` : ''}</span></div>`
+    + `<span class="nw"><b>${n0(hd)}</b>${bf ? ` · ${mark(null, rate, true, pace(hd, HELD ? HELD * bf : null, s.bookAhead))}` : ''}</span></div>`
     + `<div class="fb"><i style="width:${(rate * 100).toFixed(1)}%"></i>${HELD ? `<u style="left:${(HELD * 100).toFixed(0)}%"></u>` : ''}</div>`
     + `<div class="fs-n">${HELD
       ? t('доходимость: какая часть записанных пришла; норма {pct} — черта на полосе', { pct: pct(HELD) })
       : t('доходимость: какая часть записанных пришла; норма не задана')}${s.bookAhead
       ? t('; ещё впереди: {n}', { n: nbsp(s.bookAhead, 'консультация', 'консультации', 'консультаций') }) : ''}</div></div>`
-    + `<div class="fs"><div class="fs-top"><span>${t('Внесли предоплату')}</span><span><b>${fmt(pp)}</b>${hd ? ` · ${pct(pp / hd)}` : ''}</span></div>`
+    + `<div class="fs"><div class="fs-top"><span>${t('Внесли предоплату')}</span><span><b>${n0(pp)}</b>${hd ? ` · ${pct(pp / hd)}` : ''}</span></div>`
     + `<div class="fb"><i style="width:${(bf ? pp / bf * 100 : 0).toFixed(1)}%"></i></div>`
     + `<div class="fs-n">${t('из пришедших; продаёт эксперт, хантеру не в норму')}</div></div></div>`
   const blocks: Block[] = [dials, talk, hours, book, { html: fun, rows: FUN_ROWS }]

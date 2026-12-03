@@ -760,6 +760,8 @@ export const crm: Record<string, string> = {
   '80–99% нормы': '80–99% of target',
   'меньше 80%': 'below 80%',
   'ещё не работал(-а)': 'not started yet',
+  'неделя ещё не началась': 'the week hasn’t started yet',
+  'нет данных из таблицы собеседований': 'no data from the interviews workbook',
   'сбой телефонии, день остаётся в плане': 'telephony outage, the day stays in the plan',
   'В клетке сверху — наборы, зачтённые в план, вместе со звонками по WhatsApp. Снизу серым — сколько из них дошли до телефона клиента: без звонков, оборванных ошибкой связи. 0 — таких наборов не было.':
     'The top figure in a cell is the dials counted toward the plan, WhatsApp calls included. Below in grey — how many of them reached the client’s phone, excluding calls cut off by a connection error. 0 means there were no such dials.',

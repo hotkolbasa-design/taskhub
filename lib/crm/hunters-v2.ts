@@ -395,7 +395,10 @@ export function getHunterReportV2(monthKey: string): Promise<HunterReport> {
   return unstable_cache(
     async () => {
       const report = await buildReport(monthKey)
-      const v2 = await readHunterExtras(monthKey, report.roster.map(h => h.name)).catch(() => undefined)
+      const v2 = await readHunterExtras(monthKey, report.roster.map(h => h.name)).catch(e => {
+        console.error('Хантеры: данные собеседований не прочитаны', e)
+        return undefined
+      })
       return { ...report, v2 }
     },
     ['crm-hunters-v2', monthKey, slot],

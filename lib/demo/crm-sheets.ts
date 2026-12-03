@@ -547,7 +547,8 @@ export function demoRead(name: string, range: string): Cell[][] {
   const { c1, r1, c2, r2 } = parseRange(range)
   const out: Cell[][] = []
   for (let r = r1; r <= (r2 ?? g.length - 1) && r < g.length; r++) {
-    const row = (g[r] ?? []).slice(c1, c2 + 1)
+    // незаполненные клетки — пустые строки, как у Google: «дырка» в массиве роняет разбор листа
+    const row = Array.from((g[r] ?? []).slice(c1, c2 + 1), c => c ?? '')
     while (row.length && empty(row[row.length - 1])) row.pop()
     out.push(row)
   }
