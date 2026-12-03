@@ -5,7 +5,7 @@
 import { unstable_cache } from 'next/cache'
 import { sheetValuesFrom } from './sheets'
 import { getHunterConfig, saveHunterConfig } from './settings'
-import { CALLS_SHEET, SOB_SHEET, getHunterReport, monthLabel, monthDays, num, readItogi, shortName } from './hunters'
+import { CALLS_SHEET, SOB_SHEET, buildReport, monthLabel, monthDays, num, readItogi, shortName, todayAlmaty } from './hunters'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { canAccessCrm } from '@/lib/utils/crm-access'
 import { isDemo } from '@/lib/demo/mode'
@@ -159,12 +159,14 @@ export async function readHunterExtras(monthKey: string, roster: string[]): Prom
   // «⚙ Записи»: дата консультации, значок (✅ пришёл, 💵 предоплата, 🔄 перенос), эксперт, хантер
   const bookedTo: HvExtras['bookedTo'] = {}
   const zapPrepay: Record<string, HvDayMap> = {}
+  const zapAhead: Record<string, HvDayMap> = {}      // значка ещё нет — время консультации не наступило
   for (const r of zap) {
     const iso = dmyIso(r[4])
     if (!iso) continue
     const icon = str(r[6]), hunter = str(r[10]), expert = expertOf(str(r[8]))
     if (icon === '💵' && hunter) add(zapPrepay[hunter] ??= {}, iso, 1)
     if (iso < first || iso > last) continue
+    if (!icon && hunter) add(zapAhead[hunter] ??= {}, iso, 1)
     if (icon !== '🔄' && hunter) {
       const to = (bookedTo[hunter] ??= {})
       to[expert] = (to[expert] ?? 0) + 1
@@ -191,7 +193,9 @@ export async function readHunterExtras(monthKey: string, roster: string[]): Prom
   for (const name of roster) {
     const short = shortName(name)
     const fromZap = !itogi.has('По хантерам', short, 'проведено')
-    let wk: { fact: number; held: number; prepay: number }[]
+    let wk: { fact: number; held: number; prepay: number; ahead?: number }[]
+    const sum = (m: HvDayMap | undefined, a: string, b: string) =>
+      Object.entries(m ?? {}).reduce((s, [d, n]) => (d >= a && d <= b ? s + n : s), 0)
     if (!fromZap) {
       wk = itogi.weeks.map((_, i) => ({
         fact: itogi.value('По хантерам', short, 'назначено', i),
@@ -201,8 +205,6 @@ export async function readHunterExtras(monthKey: string, roster: string[]): Prom
     } else {
       // Строк хантера в «Итогах» нет (новый человек): записи и пришедшие — из блока «по хантерам»
       // листа месяца, предоплаты — 💵 в «⚙ Записи», как их считают сами «Итоги»
-      const sum = (m: HvDayMap | undefined, a: string, b: string) =>
-        Object.entries(m ?? {}).reduce((s, [d, n]) => (d >= a && d <= b ? s + n : s), 0)
       wk = itogi.weeks.map(w => {
         const a = w.from > first ? w.from : first
         const b = w.to < last ? w.to : last
@@ -213,6 +215,7 @@ export async function readHunterExtras(monthKey: string, roster: string[]): Prom
         }
       })
     }
+    wk.forEach((w, i) => { w.ahead = sum(zapAhead[short], itogi.weeks[i].from, itogi.weeks[i].to) })
     const total = (k: 'fact' | 'held' | 'prepay') => wk.reduce((s, w) => s + w[k], 0)
     hunters[name] = {
       fromZap, weeks: wk,
@@ -380,15 +383,22 @@ export async function patchHunterConfig(patch: HvPatch): Promise<HvConfig> {
   return cfg
 }
 
-/** Отчёт месяца с данными v2. Кэш свой, сбрасывается тем же тегом месяца, что и основной отчёт. */
+const LIVE_SECONDS = 300
+
+/**
+ * Отчёт месяца с данными v2. На идущий месяц хантеры смотрят в течение дня, а unstable_cache после срока сперва
+ * отдаёт старое и пересчитывает в фоне, — поэтому у него отметка времени в ключе: данные не старше пяти минут.
+ */
 export function getHunterReportV2(monthKey: string): Promise<HunterReport> {
+  const live = monthKey >= todayAlmaty().slice(0, 7)
+  const slot = live ? String(Math.floor(Date.now() / 1000 / LIVE_SECONDS)) : ''
   return unstable_cache(
     async () => {
-      const report = await getHunterReport(monthKey)
+      const report = await buildReport(monthKey)
       const v2 = await readHunterExtras(monthKey, report.roster.map(h => h.name)).catch(() => undefined)
       return { ...report, v2 }
     },
-    ['crm-hunters-v2', monthKey],
-    { revalidate: 900, tags: ['crm', `crm-hunters:${monthKey}`] },
+    ['crm-hunters-v2', monthKey, slot],
+    { revalidate: live ? LIVE_SECONDS : 900, tags: ['crm', `crm-hunters:${monthKey}`] },
   )()
 }

@@ -368,7 +368,7 @@ export type HvExtras = {
   weeks: { from: string; to: string }[]                      // недели «Итогов», пн–сб
   hunters: Record<string, {                                  // ключ — ФИО из состава
     fromZap: boolean                                         // строк в «Итогах» нет — взято из листа месяца
-    weeks: { fact: number; held: number; prepay: number }[]
+    weeks: { fact: number; held: number; prepay: number; ahead?: number }[]   // ahead — время консультации ещё не наступило
     month: { booked: number; held: number; prepay: number }
   }>
   experts: Record<string, {                                  // ключ — имя эксперта, как в «Итогах»

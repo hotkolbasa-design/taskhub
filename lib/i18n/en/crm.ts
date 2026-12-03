@@ -714,7 +714,6 @@ export const crm: Record<string, string> = {
   ', первая неделя — по дням с выхода': ', first week counted from the start date',
   'Сколько записанных пришли на консультацию': 'How many booked clients came to the consultation',
   'Сколько записанных пришли': 'How many booked clients came',
-  'те же закрытые недели': 'same closed weeks',
   'Записали': 'Booked',
   'доходимость: какая часть записанных пришла; норма {pct} — черта на полосе':
     'show rate: the share of booked clients who came; the {pct} target is the line on the bar',
@@ -729,7 +728,6 @@ export const crm: Record<string, string> = {
   'за будний день': 'per weekday',
   '{who}, {date}: ещё не работал(-а)': '{who}, {date}: hadn’t started yet',
   '{who}, {date}: уже не работает': '{who}, {date}: no longer works here',
-  '{who}, {date}: день ещё не прошёл': '{who}, {date}: the day isn’t over yet',
   'Из них по WhatsApp — {n}, разговор {time}.': 'Of them via WhatsApp — {n}, talk time {time}.',
   'Из них по WhatsApp — {n}.': 'Of them via WhatsApp — {n}.',
   '{who}, {date}: зачтено {v} из плана {goal}.': '{who}, {date}: {v} counted against a target of {goal}.',
@@ -775,19 +773,16 @@ export const crm: Record<string, string> = {
   ' · план урезан по дням с выхода': ' · target cut to the days since the start date',
   ' · неделя на стыке месяцев': ' · week spans two months',
   '{who}, {week}: записали {n} из плана {plan}': '{who}, {week}: {n} booked against a target of {plan}',
-  '{who}, {week}: неделя идёт, пока записали {n}': '{who}, {week}: week in progress, {n} booked so far',
   'Записей нет — доходимость не считается': 'No bookings — show rate not calculated',
   'записей нет': 'no bookings',
   '{who}, {week}: пришли {held} из {n} записанных — {pct}': '{who}, {week}: {held} of {n} booked came — {pct}',
   ', норма {pct}': ', target {pct}',
   '{held} из {n}': '{held} of {n}',
-  ' · неделя идёт, консультации ещё будут': ' · week in progress, more consultations to come',
   'план не задан': 'no target set',
   'план {n} в будний день': 'target {n} per weekday',
   'доходимость, норма {pct}': 'show rate, target {pct}',
   'доходимость, норма не задана': 'show rate, no target set',
   'Итого': 'Total',
-  'закрытые недели': 'closed weeks',
   'клиент ответил': 'client answered',
   'Не ответили': 'No answer',
   'гудки без ответа, отклонили, номера нет': 'rang out, declined, or the number doesn’t exist',
@@ -805,18 +800,12 @@ export const crm: Record<string, string> = {
     'They count toward the plan: {off} counted, {real} reached the client’s phone.',
   'план {n}': 'target {n}',
   'Назначил(-а) в будний день': 'Booked per weekday',
-  'за закрытые недели: {f} из плана {p}': 'over closed weeks: {f} against a target of {p}',
-  'за закрытые недели: {f}': 'over closed weeks: {f}',
   '; за месяц — {n}': '; for the month — {n}',
   ', из них к другим экспертам: {list}': ', of them with other experts: {list}',
   'за {days}: {sum} из плана {plan}; от {lo} в день — {k} из {n}':
     'over {days}: {sum} against a target of {plan}; {lo}+ a day — {k} of {n}',
   'за {days}: {sum}': 'over {days}: {sum}',
   'Продажи в среднем за неделю': 'Average sales per week',
-  'оплаты по дню, когда пришли деньги, за закрытые недели: {n} из плана {plan}':
-    'payments by the day the money arrived, over closed weeks: {n} against a target of {plan}',
-  'оплаты по дню, когда пришли деньги, за закрытые недели: {n}':
-    'payments by the day the money arrived, over closed weeks: {n}',
   'норма {pct}': 'target {pct}',
   'за месяц {n} на {h} проведённых': 'for the month {n} per {h} held',
   '; для {sw} продаж в неделю нужно {lo}–{hi}': '; {sw} sales a week need {lo}–{hi}',
@@ -999,13 +988,9 @@ export const crm: Record<string, string> = {
     'Calls are telephony rows from the call sheet; bookings, show-ups and deposits come from the «Итоги» sheet of the interviews workbook, section «По хантерам»{zap}.',
   'Набор — исходящий звонок или принятый входящий, из которых вычтены сброшенные самим сотрудником до ответа, плюс звонки по WhatsApp. Вторая цифра в клетке — сколько из них дошли до телефона клиента: без звонков, оборванных ошибкой связи, кодом оператора или запретом.':
     'A dial is an outgoing call or an answered incoming one, minus calls the employee dropped before an answer, plus WhatsApp calls. The second figure in a cell is how many of them reached the client’s phone, excluding calls cut off by a connection error, a carrier code or a block.',
-  'Норма спрашивается за прошедшие будние дни, с первого рабочего дня человека. Выходные в «За месяц» входят, в норму дня — нет.':
-    'The target applies to past weekdays, starting from the person’s first working day. Weekends are included in “For the month” but not in the daily target.',
   'День сбоя телефонии остаётся в плане и в оценке: недобор хантер добирает в другие дни. В этом месяце: {list}.':
     'A telephony outage day stays in the plan and in the rating: the hunter makes up the shortfall on other days. This month: {list}.',
   'нет': 'none',
-  'Записи и доходимость в карточке — за закрытые недели; текущая неделя видна в таблице по неделям и в итог не входит, пока не закончится.':
-    'Bookings and show rate in the card cover closed weeks; the current week is shown in the weekly table and isn’t included in the total until it ends.',
   'Неделя записей — по дате консультации, с понедельника по субботу, как в «Итогах». Первая неделя новенького урезает план по дням с выхода.':
     'A booking week runs Monday to Saturday by consultation date, as in «Итоги». A newcomer’s first week cuts the target to the days since their start.',
   'Звонки по WhatsApp телефония не видит, их вносят руками. Они идут в факт: в наборы, в разговоры и в их минуты. Время звонка у них не записывается, поэтому в часы с работой и в перерыв они не попадают. Строка листа месяца «Наборы без сброса» WhatsApp не включает, поэтому наборы на странице больше неё. В этом месяце: {list}.':
@@ -1060,6 +1045,34 @@ export const crm: Record<string, string> = {
   'сбой телефонии': 'telephony outage',
   'два аккаунта «{name}» — выберите': 'two “{name}” accounts — pick one',
   ' и ': ' and ',
+  ' · неделя идёт': ' · week in progress',
+  ', на стыке месяцев — по дням': ', weeks spanning two months counted by day',
+  '; ещё впереди: {n}': '; still ahead: {n}',
+  '; записей на следующие недели: {n}': '; booked for later weeks: {n}',
+  '; сегодня — {n}': '; today — {n}',
+  '{period}, на текущий момент': '{period}, as of now',
+  '{who}, {date}: день ещё не наступил': '{who}, {date}: the day hasn’t come yet',
+  '{who}, {week}: неделя ещё не началась': '{who}, {week}: the week hasn’t started yet',
+  '{who}, {week}: неделя ещё не началась, уже записали {n}':
+    '{who}, {week}: the week hasn’t started yet, {n} already booked',
+  'День идёт, до нормы осталось {n}.': 'Day in progress, {n} left to reach the target.',
+  'День идёт, норма уже выполнена.': 'Day in progress, the target is already met.',
+  'ещё нет': 'yet to come',
+  'полных дней': 'full days',
+  'за {span}: {f}': 'over {span}: {f}',
+  'за {span}: {f} из плана {p}': 'over {span}: {f} against a target of {p}',
+  'за те же дни': 'same days',
+  'за те же дни, на текущий момент': 'same days, as of now',
+  'оплаты по дню, когда пришли деньги, за {days}: {n}': 'payments by the day the money arrived, over {days}: {n}',
+  'оплаты по дню, когда пришли деньги, за {days}: {n} из плана {plan}':
+    'payments by the day the money arrived, over {days}: {n} against a target of {plan}',
+  'сегодня, на текущий момент; в «Среднее» войдёт завтра': 'today, as of now; joins the average tomorrow',
+  'Наборы, разговор и часы — по вчерашний день, {date}: сегодня не входит ни в план, ни в факт. Записи и пришедшие — на текущий момент.':
+    'Dials, talk time and hours run through yesterday, {date}: today is in neither the target nor the actual. Bookings and show-ups are as of now.',
+  'Записи и доходимость — на текущий момент, по тем же числам, что таблица собеседований: идущая неделя считается целиком, вместе с записями на её оставшиеся дни. Пока неделя идёт, цвет показывает отставание только за прошедшие дни, а консультации, время которых ещё не наступило, не портят доходимость.':
+    'Bookings and show rate are as of now and use the same figures as the interviews workbook: the current week counts in full, including bookings for its remaining days. While the week is in progress, colour shows a lag only over the days already past, and consultations that haven’t taken place yet don’t lower the show rate.',
+  'Наборы, разговор и часы в карточке — по вчерашний день включительно: сегодняшний день не входит ни в план, ни в факт, пока не закончится. Норма — за прошедшие будние дни, с первого рабочего дня человека. Выходные в «За месяц» входят, в норму дня — нет. Сегодняшние цифры — в таблицах по дням.':
+    'Dials, talk time and hours in the card run through yesterday: today is in neither the target nor the actual until it ends. The target covers past weekdays, starting from the person’s first working day. Weekends are included in “For the month” but not in the daily target. Today’s figures are in the daily tables.',
 }
 
 export const crmPlurals: Record<string, [string, string]> = {
@@ -1069,12 +1082,12 @@ export const crmPlurals: Record<string, [string, string]> = {
   'crm|сделке': ['deal', 'deals'],
   'crm|набор': ['dial', 'dials'],
   'crm|день с нормой': ['day on target', 'days on target'],
+  'crm|консультация': ['consultation', 'consultations'],
   'crm|день': ['day', 'days'],
   'crm|номер': ['number', 'numbers'],
   'crm|набора': ['dial', 'dials'],
   'crm|предоплата': ['deposit', 'deposits'],
   'crm|звонок': ['call', 'calls'],
-  'crm|закрытая неделя': ['closed week', 'closed weeks'],
   'crm|будний день': ['weekday', 'weekdays'],
   'crm|секунда': ['second', 'seconds'],
   'crm|дня': ['day', 'days'],

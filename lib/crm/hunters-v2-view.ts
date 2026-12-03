@@ -43,17 +43,27 @@ export function status(p: number | null | undefined): [St, string] {
   return ['bad', '✕']
 }
 
+/**
+ * Оценка, когда период ещё идёт: left — сколько плана приходится на оставшееся время. План выполнен — ✓,
+ * отставания от прошедшей части нет — без оценки, иначе — по прошедшей части. При left = 0 — обычная оценка.
+ */
+function pace(fact: number, plan: number | null, left: number): [St, string] {
+  if (!plan) return ['na', '']
+  if (fact >= plan) return status(1)
+  const due = plan - left
+  return due <= 1e-9 || fact >= due ? ['na', ''] : status(fact / due)
+}
+
 /** Значок нормы и процент: цвет несёт только значок, цифра — цветом текста. */
-export function mark(p: number | null | undefined, shown?: number | null, big = false): string {
-  const [st, ic] = status(p)
+export function mark(p: number | null | undefined, shown?: number | null, big = false, [st, ic] = status(p)): string {
   return `<span class="pc${big ? ' big' : ''}"><span class="st ${st}" aria-hidden="true">${ic}</span>${pct(shown ?? p)}</span>`
 }
 
 export const barWidth = (p: number | null | undefined) =>
   (Math.min(Math.max(p && Number.isFinite(p) ? p : 0, 0), 1.25) / 1.25 * 100).toFixed(1)
 
-function bar(p: number | null | undefined): string {
-  return `<div class="track"><div class="fill ${status(p)[0]}" style="width:${barWidth(p)}%"></div><div class="tick"></div></div>`
+function bar(p: number | null | undefined, st: St): string {
+  return `<div class="track"><div class="fill ${st === 'na' ? 'now' : st}" style="width:${barWidth(p)}%"></div><div class="tick"></div></div>`
 }
 
 /** Кусок карточки и сколько строк общей сетки он занимает. */
@@ -64,12 +74,12 @@ type Block = { html: string; rows: number }
  * Строк у всех хантеров поровну: пустая заметка держит место, иначе полосы соседних карточек разъезжаются по высоте.
  */
 function metric(label: string, fact: string, plan: string | null, p: number | null, notes: string[] = [], sub = '',
-  noPlan = t('норма не задана')): Block {
+  noPlan = t('норма не задана'), st = status(p)): Block {
   const rows = 3 + notes.length
   const subH = sub ? `<span class="m-s">${sub}</span>` : ''
   const head = plan == null
     ? `<div class="m-v"><b>${fact}</b><span class="m-p">${noPlan}</span></div><div></div>`
-    : `<div class="m-v"><b>${fact}</b><span class="m-p">/ ${plan}</span>${mark(p)}</div>${bar(p)}`
+    : `<div class="m-v"><b>${fact}</b><span class="m-p">/ ${plan}</span>${p == null ? '' : mark(p, p, false, st)}</div>${bar(p, st[0])}`
   return {
     rows,
     html: `<div class="m" style="--r:${rows}"><div class="m-l">${esc(label)}${subH}</div>${head}${notes.map(x => `<div class="m-n">${x}</div>`).join('')}</div>`,
@@ -205,6 +215,9 @@ type Week = {
   plan: number | null                     // план записей по его дням; null — план не задан или не работал
   ndays: number; partial: boolean; start: boolean
   fact: number; held: number; prepay: number
+  soon: boolean                           // ещё не началась
+  left: number                            // план записей на оставшиеся дни, сегодня в них входит
+  ahead: number                           // записаны, но время консультации ещё не наступило
 }
 
 type Stat = {
@@ -214,9 +227,12 @@ type Stat = {
   offOk: number; talkOk: number
   offTotal: number; realTotal: number; talkTotal: number
   weekendDays: number
+  past: { off: number; talk: number; weekend: number; wa: [number, number] }  // по вчерашний день, с выходными
   weeks: Week[]
+  // записи — за начавшиеся недели на текущий момент, как в таблице собеседований
+  begun: Week[]
   bookFact: number; bookPlan: number | null; bookNdays: number; bookHeld: number; bookPrepay: number
-  closed: Week[]
+  bookLeft: number; bookAhead: number; bookNext: number
   bookMonth: number; held: number; prepay: number
   groups: { talk: number; miss: number; self: number; err: number; wa: number }
   errN: number; errNums: number; errTop: number; errGap: number | null
@@ -260,6 +276,8 @@ function statOf(c: Ctx, h: Omit<Person, 's' | 'ev'>): { s: Stat; ev: string[] } 
   const sum = (a: number[]) => a.reduce((x, y) => x + y, 0)
   const avg = (a: number[]) => (a.length ? sum(a) / a.length : 0)
   const all = [...day.entries()].filter(([d]) => d >= c.first && d <= c.last)
+  const past = all.filter(([d]) => d < c.today)
+  const weekend = (xs: typeof all) => xs.filter(([d, x]) => !c.wdSet.has(d) && (x.out || x.wa)).length
 
   const v2h = c.r.v2?.hunters[h.name]
   const weeks: Week[] = c.weeks.map((w, i) => {
@@ -269,18 +287,23 @@ function statOf(c: Ctx, h: Omit<Person, 's' | 'ev'>): { s: Stat; ev: string[] } 
     const ca = w.from > c.first ? w.from : c.first
     const cb = w.to < c.last ? w.to : c.last
     const ww = v2h?.weeks[i]
+    const done = cb < c.today
     return {
       label: span2(ca, cb), from: w.from, to: w.to, ca, cb,
-      done: cb < c.today, works: work.length > 0,
+      done, works: work.length > 0,
       plan: work.length && p.bookWeek != null ? p.bookWeek * work.length / 5 : null,
       ndays: work.length, partial: full.length < 5, start: work.length < full.length,
       fact: ww?.fact || 0, held: ww?.held || 0, prepay: ww?.prepay || 0,
+      soon: ca > c.today,
+      left: (p.bookDay || 0) * work.filter(x => x >= c.today).length,
+      ahead: done ? 0 : ww?.ahead || 0,
     }
   })
-  const closed = weeks.filter(w => w.done && w.works)
+  const begun = weeks.filter(w => !w.soon && w.works)
   const g = h.card?.groups ?? { talk: 0, self: 0, err: 0, miss: 0 }
   let waTalks = 0, waN = 0, waMin = 0
   for (const d of h.card?.days ?? []) { waTalks += d.waTalks || 0; waN += d.waN || 0; waMin += d.waMin || 0 }
+  const wa: [number, number] = h.card?.wa ? [h.card.wa.count, h.card.wa.minutes] : [waN, waMin]
   return {
     ev,
     s: {
@@ -294,18 +317,27 @@ function statOf(c: Ctx, h: Omit<Person, 's' | 'ev'>): { s: Stat; ev: string[] } 
       offTotal: sum(all.map(([, x]) => x.official)),
       realTotal: sum(all.map(([, x]) => x.real)),
       talkTotal: sum(all.map(([, x]) => x.sec)) / 60,
-      weekendDays: all.filter(([d, x]) => !c.wdSet.has(d) && (x.out || x.wa)).length,
+      weekendDays: weekend(all),
+      past: {
+        off: sum(past.map(([, x]) => x.official)),
+        talk: sum(past.map(([, x]) => x.sec)) / 60,
+        weekend: weekend(past),
+        wa: c.today > c.last ? wa : [sum(past.map(([, x]) => x.wa)), sum(past.map(([, x]) => x.waMin))],
+      },
       weeks,
-      bookFact: sum(closed.map(w => w.fact)),
-      bookPlan: p.bookWeek == null ? null : sum(closed.map(w => w.plan || 0)),
-      bookNdays: sum(closed.map(w => w.ndays)),
-      bookHeld: sum(closed.map(w => w.held)),
-      bookPrepay: sum(closed.map(w => w.prepay)),
-      closed,
+      begun,
+      bookFact: sum(begun.map(w => w.fact)),
+      bookPlan: p.bookWeek == null ? null : sum(begun.map(w => w.plan || 0)),
+      bookNdays: sum(begun.map(w => w.ndays)),
+      bookHeld: sum(begun.map(w => w.held)),
+      bookPrepay: sum(begun.map(w => w.prepay)),
+      bookLeft: sum(begun.map(w => w.left)),
+      bookAhead: sum(begun.map(w => w.ahead)),
+      bookNext: sum(weeks.filter(w => w.soon).map(w => w.fact)),
       bookMonth: v2h?.month.booked || 0, held: v2h?.month.held || 0, prepay: v2h?.month.prepay || 0,
       groups: { talk: g.talk + waTalks, miss: g.miss + Math.max(0, waN - waTalks), self: g.self, err: g.err, wa: waN },
       errN: g.err, errNums: h.card?.errNums || 0, errTop: h.card?.errTop || 0, errGap: h.card?.errGapSec ?? null,
-      wa: h.card?.wa ? [h.card.wa.count, h.card.wa.minutes] : [waN, waMin],
+      wa,
       fromZap: !!v2h?.fromZap,
     },
   }
@@ -363,64 +395,71 @@ function card(c: Ctx, h: Person): string {
   if (h.startSet && h.startSet >= c.first && h.startSet <= c.last) tags.push(t('с {date}', { date: ddmm(h.startSet) }))
   if (h.endSet && h.endSet >= c.first && h.endSet <= c.last) tags.push(t('по {date}', { date: ddmm(h.endSet) }))
   if (h.expKey) tags.push(t('хантер и эксперт'))
-  if (s.weekendDays) tags.push(t('звонки в выходные: {n}', { n: nbsp(s.weekendDays, 'день', 'дня', 'дней') }))
+  if (s.past.weekend) tags.push(t('звонки в выходные: {n}', { n: nbsp(s.past.weekend, 'день', 'дня', 'дней') }))
   const tagH = tags.map(x => `<span class="tag">${esc(x)}</span>`).join('')
-  const [wn, wm] = s.wa
+  const [wn, wm] = s.past.wa
+  // первый рабочий день месяца: прошедших дней ещё нет, оценивать нечего
+  const of = (v: string) => (nd ? v : '—')
+  const rateOf = (v: number, goal: number | null) => (nd && goal ? v / goal : null)
 
-  const mplan = p.dials ? p.dials * nd || 1 : null
-  const dials = metric(t('В среднем наборов в будний день'), fmt(s.offAvg), p.dials ? fmt(p.dials) : null,
-    p.dials ? s.offAvg / p.dials : null, [
-      p.dials ? daysOk(s.offOk, nd) : '',
-      t('из них дошли до телефона клиента: {n} в день', { n: fmt(s.realAvg) }),
-      monthLine(fmt(s.offTotal), mplan == null ? null : fmt(mplan), mplan ? s.offTotal / mplan : null),
+  const mplan = p.dials ? p.dials * nd : 0
+  const dials = metric(t('В среднем наборов в будний день'), of(fmt(s.offAvg)), p.dials ? fmt(p.dials) : null,
+    rateOf(s.offAvg, p.dials), [
+      p.dials && nd ? daysOk(s.offOk, nd) : '',
+      nd ? t('из них дошли до телефона клиента: {n} в день', { n: fmt(s.realAvg) }) : '',
+      monthLine(fmt(s.past.off), mplan ? fmt(mplan) : null, mplan ? s.past.off / mplan : null),
       wn ? t('в том числе по WhatsApp: {n}', { n: nbsp(wn, 'звонок', 'звонка', 'звонков') }) : '',
     ])
 
-  const tplan = p.talkMin ? p.talkMin * nd || 1 : null
-  const talk = metric(t('Средняя длительность разговоров в день'), hm(s.talkAvg), p.talkMin ? hm(p.talkMin) : null,
-    p.talkMin ? s.talkAvg / p.talkMin : null, [
-      p.talkMin ? daysOk(s.talkOk, nd) : '',
-      monthLine(hm(s.talkTotal), tplan == null ? null : hm(tplan), tplan ? s.talkTotal / tplan : null),
+  const tplan = p.talkMin ? p.talkMin * nd : 0
+  const talk = metric(t('Средняя длительность разговоров в день'), of(hm(s.talkAvg)), p.talkMin ? hm(p.talkMin) : null,
+    rateOf(s.talkAvg, p.talkMin), [
+      p.talkMin && nd ? daysOk(s.talkOk, nd) : '',
+      monthLine(hm(s.past.talk), tplan ? hm(tplan) : null, tplan ? s.past.talk / tplan : null),
       wn ? t('в том числе по WhatsApp: {time}', { time: hm(wm) }) : '',
     ])
 
-  const hours = metric(t('В среднем часов с работой в будний день'), fmt(s.hrsAvg),
-    p.hours ? t('{n} из {span}', { n: num1(p.hours), span: p.span }) : null, p.hours ? s.hrsAvg / p.hours : null, [
-      p.hours ? daysOk(s.hrsOk, nd) : '',
-      t('перерыв между звонками в среднем: {brk}, справочно', { brk: brk(s.brkAvg) }),
+  const hours = metric(t('В среднем часов с работой в будний день'), of(fmt(s.hrsAvg)),
+    p.hours ? t('{n} из {span}', { n: num1(p.hours), span: p.span }) : null, rateOf(s.hrsAvg, p.hours), [
+      p.hours && nd ? daysOk(s.hrsOk, nd) : '',
+      nd ? t('перерыв между звонками в среднем: {brk}, справочно', { brk: brk(s.brkAvg) }) : '',
     ], '', t('из {span} · норма не задана', { span: p.span }))
 
-  const wl = s.closed
+  const wl = s.begun
   const period = wl.length ? span2(wl[0].ca, wl[wl.length - 1].cb) : ''
+  const live = wl.some(w => !w.done)
   let pnote: string
   if (p.book == null) pnote = t('план записей не задан')
   else if (p.daily) pnote = t('план {n} в будний день × {days}', { n: num1(p.bookDay!), days: nbsp(s.bookNdays, 'день', 'дня', 'дней') })
   else {
     pnote = t('план {n} в неделю', { n: num1(p.bookWeek!) })
-    if (s.weeks.some(w => w.done && w.start && w.plan)) pnote += t(', первая неделя — по дням с выхода')
+    if (wl.some(w => w.start && w.plan)) pnote += t(', первая неделя — по дням с выхода')
+    else if (wl.some(w => w.partial && w.plan)) pnote += t(', на стыке месяцев — по дням')
   }
+  if (s.bookNext) pnote += t('; записей на следующие недели: {n}', { n: fmt(s.bookNext) })
   const bf = s.bookFact
-  const bpl = s.bookPlan
-  const book = metric(t('Записи на консультацию'), fmt(bf), bpl == null ? null : fmt(bpl), bpl ? bf / bpl : bpl == null ? null : 0,
-    [pnote], `${nbsp(wl.length, 'закрытая неделя', 'закрытые недели', 'закрытых недель')}${period ? `, ${period}` : ''}`)
+  const bpl = wl.length ? s.bookPlan : null
+  const book = metric(t('Записи на консультацию'), fmt(bf), bpl == null ? null : fmt(bpl), bpl == null ? null : bpl ? bf / bpl : 0,
+    [pnote], live ? t('{period}, на текущий момент', { period }) : period,
+    wl.length ? t('норма не задана') : t('ещё не работал(-а)'), pace(bf, bpl, s.bookLeft))
 
   const hd = s.bookHeld
   const pp = s.bookPrepay
   const rate = bf ? hd / bf : 0
-  const conv = hd ? pp / hd : 0
   const HELD = p.held
   const FUN_ROWS = 4 // заголовок, «Записали», «Пришли», «Внесли предоплату»
   const fun = `<div class="fun" style="--r:${FUN_ROWS}" aria-label="${esc(t('Сколько записанных пришли на консультацию'))}">`
-    + `<div class="fun-t">${t('Сколько записанных пришли')}<small>${t('те же закрытые недели')}</small></div>`
+    + `<div class="fun-t">${t('Сколько записанных пришли')}<small>${live ? t('за те же дни, на текущий момент') : t('за те же дни')}</small></div>`
     + `<div class="fs"><div class="fs-top"><span>${t('Записали')}</span><b>${fmt(bf)}</b></div>`
-    + '<div class="fb"><i style="width:100%"></i></div></div>'
+    + `<div class="fb"><i style="width:${bf ? 100 : 0}%"></i></div></div>`
     + `<div class="fs"><div class="fs-top"><span>${t('Пришли')}</span>`
-    + `<span class="nw"><b>${fmt(hd)}</b> · ${mark(HELD ? rate / HELD : null, rate, true)}</span></div>`
+    + `<span class="nw"><b>${fmt(hd)}</b>${bf ? ` · ${mark(null, rate, true, pace(hd, HELD ? HELD * bf : null, s.bookAhead))}` : ''}</span></div>`
     + `<div class="fb"><i style="width:${(rate * 100).toFixed(1)}%"></i>${HELD ? `<u style="left:${(HELD * 100).toFixed(0)}%"></u>` : ''}</div>`
     + `<div class="fs-n">${HELD
       ? t('доходимость: какая часть записанных пришла; норма {pct} — черта на полосе', { pct: pct(HELD) })
-      : t('доходимость: какая часть записанных пришла; норма не задана')}</div></div>`
-    + `<div class="fs"><div class="fs-top"><span>${t('Внесли предоплату')}</span><span><b>${fmt(pp)}</b> · ${pct(conv)}</span></div>`
+      : t('доходимость: какая часть записанных пришла; норма не задана')}${s.bookAhead
+      ? t('; ещё впереди: {n}', { n: nbsp(s.bookAhead, 'консультация', 'консультации', 'консультаций') }) : ''}</div></div>`
+    + `<div class="fs"><div class="fs-top"><span>${t('Внесли предоплату')}</span><span><b>${fmt(pp)}</b>${hd ? ` · ${pct(pp / hd)}` : ''}</span></div>`
     + `<div class="fb"><i style="width:${(bf ? pp / bf * 100 : 0).toFixed(1)}%"></i></div>`
     + `<div class="fs-n">${t('из пришедших; продаёт эксперт, хантеру не в норму')}</div></div></div>`
   const blocks: Block[] = [dials, talk, hours, book, { html: fun, rows: FUN_ROWS }]
@@ -447,7 +486,7 @@ function heat(c: Ctx, kind: Kind): string {
   const cols = c.weekdays
   const th = cols.map(d => {
     const f = c.fails[d]
-    const cls = [f != null ? 'fail' : '', d >= c.today ? 'now' : ''].filter(Boolean).join(' ')
+    const cls = [f != null ? 'fail' : '', d === c.today ? 'today' : d > c.today ? 'now' : ''].filter(Boolean).join(' ')
     const tip = f != null
       ? ` data-tip="${esc(t('{date} — {why}. День остаётся в плане: недобор хантер добирает в другие дни.', { date: ddmm(d), why: failWhy(f) }))}"`
       : ''
@@ -464,7 +503,7 @@ function heat(c: Ctx, kind: Kind): string {
       const fail = f != null ? ' fail' : ''
       if (d < h.start) return `<td class="c off" data-tip="${esc(t('{who}, {date}: ещё не работал(-а)', { who: h.short, date: ddmm(d) }))}">·</td>`
       if (d > h.end) return `<td class="c off" data-tip="${esc(t('{who}, {date}: уже не работает', { who: h.short, date: ddmm(d) }))}">·</td>`
-      if (d >= c.today) return `<td class="c now" data-tip="${esc(t('{who}, {date}: день ещё не прошёл', { who: h.short, date: ddmm(d) }))}"></td>`
+      if (d > c.today) return `<td class="c now" data-tip="${esc(t('{who}, {date}: день ещё не наступил', { who: h.short, date: ddmm(d) }))}"></td>`
       const waT = x.wa
         ? ' ' + (x.waMin
           ? t('Из них по WhatsApp — {n}, разговор {time}.', { n: nbsp(x.wa, 'звонок', 'звонка', 'звонков'), time: hm(x.waMin) })
@@ -504,7 +543,17 @@ function heat(c: Ctx, kind: Kind): string {
             : t('Звонков не было.'))
       }
       if (f != null) tip += ' ' + t('{why} — день всё равно в плане.', { why: why(f) })
-      const st = goal ? status(v / goal)[0] : 'plain'
+      let st: string = goal ? status(v / goal)[0] : 'plain'
+      if (d === c.today) {
+        // день идёт: зелёный — норма уже есть, красным недобор станет только завтра
+        st = `${goal && v >= goal ? 'ok' : 'plain'} today`
+        if (goal && v < goal) {
+          tip = t('День идёт, до нормы осталось {n}.', {
+            n: kind === 'dials' ? nbsp(goal - v, 'набор', 'набора', 'наборов')
+              : kind === 'talk' ? hm(Math.ceil(goal - v)) : nbsp(Math.ceil(goal - v), 'час', 'часа', 'часов'),
+          }) + ' ' + tip
+        } else if (goal) tip = t('День идёт, норма уже выполнена.') + ' ' + tip
+      }
       return `<td class="c ${st}${fail}" data-tip="${esc(tip)}">${txt}</td>`
     })
     let avg: number, ok: number, num: string
@@ -515,7 +564,10 @@ function heat(c: Ctx, kind: Kind): string {
     const brkT = kind === 'hours'
       ? `<span class="av-b" data-tip="${esc(t('{who}: средний перерыв между звонками за будний день — {brk}. Справочный, цветом не оценивается.', { who: h.short, brk: brk(s.brkAvg) }))}">${t('перерыв')}<b>${brk(s.brkAvg)}</b></span>`
       : ''
-    if (goal) {
+    if (!nd) {
+      cells.push('<td class="avg"><div class="av"><span class="av-m c plain"><span class="av-n"><b>—</b></span>'
+        + `<span class="av-s"><span>${t('полных дней')}<br>${t('ещё нет')}</span></span></span></div></td>`)
+    } else if (goal) {
       const [ast, aic] = status(avg / goal)
       cells.push(`<td class="avg" data-tip="${esc(t('{who}: в среднем за {days} — {pct} нормы', { who: h.short, days: nbsp(nd, 'будний день', 'будних дня', 'будних дней'), pct: pct(avg / goal) }))}">`
         + `<div class="av"><span class="av-m c ${ast}"><span class="av-n">${num}</span><span class="av-s">`
@@ -533,11 +585,25 @@ function heat(c: Ctx, kind: Kind): string {
     + `<tbody>${body.join('')}</tbody></table></div>`
 }
 
+/** Условие «часа с работой» для подписей: как задано у большинства хантеров месяца. */
+function hourRuleOf(c: Ctx): { h0: number; h1: number; n: number } {
+  const usual = (pick: (p: Plan) => number, dflt: number) => {
+    const cnt = new Map<number, number>()
+    for (const h of c.hunters) cnt.set(pick(h.p), (cnt.get(pick(h.p)) ?? 0) + 1)
+    return [...cnt].sort((a, b) => b[1] - a[1])[0]?.[0] ?? dflt
+  }
+  return {
+    h0: usual(p => p.h0, HV_DEFAULT.dayStart! / 60), h1: usual(p => p.h1, HV_DEFAULT.dayEnd! / 60),
+    n: usual(p => p.perHour, HV_DEFAULT.perHour!),
+  }
+}
+
 function heatLegend(c: Ctx, kind: Kind): string {
   const items: [St, string, string][] = [['ok', '✓', t('норма выполнена')], ['warn', '!', t('80–99% нормы')], ['bad', '✕', t('меньше 80%')]]
   let lg = items.map(([k, i, x]) => `<span><span class="sw ${k}"><span class="st ${k}">${i}</span></span>${x}</span>`).join('')
   lg += `<span><span class="sw off">·</span>${t('ещё не работал(-а)')}</span>`
   lg += `<span><span class="sw fail"></span>${t('сбой телефонии, день остаётся в плане')}</span>`
+  if (c.wdSet.has(c.today)) lg += `<span><span class="sw today"></span>${t('сегодня, на текущий момент; в «Среднее» войдёт завтра')}</span>`
   const s0 = c.hunters[0]?.s
   let extra = ''
   if (kind === 'dials') {
@@ -546,11 +612,9 @@ function heatLegend(c: Ctx, kind: Kind): string {
       + '</p>'
   }
   if (kind === 'hours') {
-    const h0 = HV_DEFAULT.dayStart! / 60
-    const h1 = HV_DEFAULT.dayEnd! / 60
     extra = `<p class="cellkey"><span class="ck brk">${t('перерыв')}<b>${brk(s0?.brkAvg ?? null)}</b></span>`
       + t('Час с работой — час с {h0}:00 до {h1}:00, в котором не меньше {n} наборов. Мало часов при выполненной норме наборов значит, что наборы сделаны рывком, а остальное время простой. Перерыв — от первого звонка до последнего, делённое на число промежутков между исходящими; показан серой плиткой справа от «Среднего»: он справочный, цветом не оценивается.',
-        { h0, h1, n: HV_DEFAULT.perHour! })
+        hourRuleOf(c))
       + '</p>'
   }
   return `<div class="hl">${lg}</div>${extra}`
@@ -558,8 +622,11 @@ function heatLegend(c: Ctx, kind: Kind): string {
 
 // ── записи по неделям: две строки на человека ────────────────────────────────────
 
-function heldCell(p: Plan, r: number): [string, string] {
-  return p.held ? status(r / p.held) as [string, string] : ['plain', '']
+/** Доходимость: пришли ÷ записали. ahead — консультации, время которых ещё не наступило. */
+function heldTd(p: Plan, held: number, booked: number, ahead: number, extra = '', attrs = ''): string {
+  const [st, ic] = pace(held, p.held ? p.held * booked : null, ahead)
+  return `<td class="c ${st === 'na' ? 'plain' : st}${extra}"${attrs}><b class="big">${ic ? `<span class="st ${st}" aria-hidden="true">${ic}</span>` : ''}`
+    + `${pct(held / booked)}</b><small>${t('{held} из {n}', { held: fmt(held), n: fmt(booked) })}</small></td>`
 }
 
 function weeksTable(c: Ctx): string {
@@ -568,12 +635,16 @@ function weeksTable(c: Ctx): string {
     const ca = w.from > c.first ? w.from : c.first
     const cb = w.to < c.last ? w.to : c.last
     const full = [0, 1, 2, 3, 4].map(k => addDays(w.from, k)).filter(x => c.first <= x && x <= c.last).length
-    const done = cb < c.today
-    const sub = full < 5
-      ? `<small>${done ? '' : `${t('идёт')} · `}${t('в месяце {n}', { n: nbsp(full, 'будний день', 'будних дня', 'будних дней') })}</small>`
-      : done ? '' : `<small>${t('идёт')}</small>`
+    const run = ca <= c.today && c.today <= cb
+    const sub = (run ? `<small class="run">${t('идёт')}</small>` : '')
+      + (full < 5 ? `<small>${t('в месяце {n}', { n: nbsp(full, 'будний день', 'будних дня', 'будних дней') })}</small>` : '')
     return `<th>${span2(ca, cb)}${sub}</th>`
   }).join('')
+  const begun = c.weeks.filter(w => w.from <= c.today)
+  const span = begun.length
+    ? span2(begun[0].from > c.first ? begun[0].from : c.first, begun[begun.length - 1].to < c.last ? begun[begun.length - 1].to : c.last)
+    : ''
+  const cls = (st: St) => (st === 'na' ? 'plain' : st)
   const rows = c.hunters.map(h => {
     const { s, p } = h
     const who = h.short
@@ -588,50 +659,40 @@ function weeksTable(c: Ctx): string {
         continue
       }
       const at = { who, week: w.label }
+      if (w.soon) {
+        r1.push(w.fact
+          ? `<td class="c now" data-tip="${esc(t('{who}, {week}: неделя ещё не началась, уже записали {n}', { ...at, n: fmt(w.fact) }))}"><b>${fmt(w.fact)}</b></td>`
+          : `<td class="c now" data-tip="${esc(t('{who}, {week}: неделя ещё не началась', at))}"></td>`)
+        r2.push('<td class="c now"></td>')
+        continue
+      }
+      const go = w.done ? '' : t(' · неделя идёт')
       if (w.plan == null) {
-        r1.push(`<td class="c ${w.done ? 'plain' : 'now'}" data-tip="${esc(t('{who}, {week}: записали {n}, план записей не задан', { ...at, n: fmt(w.fact) }))}">`
-          + `<b>${fmt(w.fact)}</b>${w.done ? '' : `<span class="pc">${t('идёт')}</span>`}</td>`)
+        r1.push(`<td class="c plain" data-tip="${esc(t('{who}, {week}: записали {n}, план записей не задан', { ...at, n: fmt(w.fact) }) + go)}"><b>${fmt(w.fact)}</b></td>`)
       } else {
-        const wp = w.plan ? w.fact / w.plan : 0
+        const st = pace(w.fact, w.plan, w.left)
         const cut = w.start ? t(' · план урезан по дням с выхода') : w.partial ? t(' · неделя на стыке месяцев') : ''
-        if (w.done) {
-          r1.push(`<td class="c ${status(wp)[0]}" data-tip="${esc(t('{who}, {week}: записали {n} из плана {plan}', { ...at, n: fmt(w.fact), plan: fmt(w.plan) }) + cut)}">`
-            + `<b>${fmt(w.fact)}</b><span class="of">/ ${fmt(w.plan)}</span>${mark(wp)}</td>`)
-        } else {
-          r1.push(`<td class="c now" data-tip="${esc(t('{who}, {week}: неделя идёт, пока записали {n}', { ...at, n: fmt(w.fact) }))}">`
-            + `<b>${fmt(w.fact)}</b><span class="of">/ ${fmt(w.plan)}</span><span class="pc">${t('идёт')}</span></td>`)
-        }
+        r1.push(`<td class="c ${cls(st[0])}" data-tip="${esc(t('{who}, {week}: записали {n} из плана {plan}', { ...at, n: fmt(w.fact), plan: fmt(w.plan) }) + cut + go)}">`
+          + `<b>${fmt(w.fact)}</b><span class="of">/ ${fmt(w.plan)}</span>${mark(w.plan ? w.fact / w.plan : 0, null, false, st)}</td>`)
       }
       if (!w.fact) {
         r2.push(`<td class="c na" data-tip="${esc(t('Записей нет — доходимость не считается'))}"><b>—</b><small>${t('записей нет')}</small></td>`)
         continue
       }
-      const r = w.held / w.fact
-      const tip = t('{who}, {week}: пришли {held} из {n} записанных — {pct}', { ...at, held: fmt(w.held), n: fmt(w.fact), pct: pct(r) })
+      const tip = t('{who}, {week}: пришли {held} из {n} записанных — {pct}', { ...at, held: fmt(w.held), n: fmt(w.fact), pct: pct(w.held / w.fact) })
         + (p.held ? t(', норма {pct}', { pct: pct(p.held) }) : t(', норма не задана'))
-      const of = `<small>${t('{held} из {n}', { held: fmt(w.held), n: fmt(w.fact) })}</small>`
-      if (w.done) {
-        const [st, ic] = heldCell(p, r)
-        r2.push(`<td class="c ${st}" data-tip="${esc(tip)}"><b class="big">${ic ? `<span class="st ${st}" aria-hidden="true">${ic}</span>` : ''}${pct(r)}</b>${of}</td>`)
-      } else {
-        r2.push(`<td class="c now" data-tip="${esc(tip + t(' · неделя идёт, консультации ещё будут'))}"><b class="big">${pct(r)}</b>${of}</td>`)
-      }
+        + (w.ahead ? t('; ещё впереди: {n}', { n: nbsp(w.ahead, 'консультация', 'консультации', 'консультаций') }) : '') + go
+      r2.push(heldTd(p, w.held, w.fact, w.ahead, '', ` data-tip="${esc(tip)}"`))
     }
     const bf = s.bookFact
     const bpl = s.bookPlan
-    if (bpl == null) r1.push(`<td class="c tot plain"><b>${fmt(bf)}</b></td>`)
+    if (!s.begun.length) r1.push('<td class="c tot plain"><b>—</b></td>')
+    else if (bpl == null) r1.push(`<td class="c tot plain"><b>${fmt(bf)}</b></td>`)
     else {
-      const bp = bpl ? bf / bpl : 0
-      r1.push(`<td class="c tot ${status(bp)[0]}"><b>${fmt(bf)}</b><span class="of">/ ${fmt(bpl)}</span>${mark(bp)}</td>`)
+      const st = pace(bf, bpl, s.bookLeft)
+      r1.push(`<td class="c tot ${cls(st[0])}"><b>${fmt(bf)}</b><span class="of">/ ${fmt(bpl)}</span>${mark(bpl ? bf / bpl : 0, null, false, st)}</td>`)
     }
-    if (bf) {
-      const r = s.bookHeld / bf
-      const [st, ic] = heldCell(p, r)
-      r2.push(`<td class="c tot ${st}"><b class="big">${ic ? `<span class="st ${st}" aria-hidden="true">${ic}</span>` : ''}${pct(r)}</b>`
-        + `<small>${t('{held} из {n}', { held: fmt(s.bookHeld), n: fmt(bf) })}</small></td>`)
-    } else {
-      r2.push(`<td class="c tot na"><b>—</b><small>${t('записей нет')}</small></td>`)
-    }
+    r2.push(bf ? heldTd(p, s.bookHeld, bf, s.bookAhead, ' tot') : `<td class="c tot na"><b>—</b><small>${t('записей нет')}</small></td>`)
     const plab = p.book == null ? t('план не задан')
       : p.daily ? t('план {n} в будний день', { n: num1(p.bookDay!) }) : t('план {n} в неделю', { n: num1(p.bookWeek!) })
     const hl = p.held ? t('доходимость, норма {pct}', { pct: pct(p.held) }) : t('доходимость, норма не задана')
@@ -640,7 +701,7 @@ function weeksTable(c: Ctx): string {
       + `${r2.join('')}</tr><tr class="gap"><td colspan="${W + 3}"></td></tr>`
   }).join('')
   return `<div class="scroll"><table class="wk" style="--n:${W}"><colgroup><col class="cw"><col class="cr">${'<col>'.repeat(W)}<col class="ct"></colgroup>`
-    + `<thead><tr><th class="who"></th><th></th>${wth}<th class="toth">${t('Итого')}<small>${t('закрытые недели')}</small></th></tr></thead>`
+    + `<thead><tr><th class="who"></th><th></th>${wth}<th class="toth">${t('Итого')}<small>${span}</small></th></tr></thead>`
     + `<tbody>${rows}</tbody></table></div>`
 }
 
@@ -722,12 +783,13 @@ function expertBlock(c: Ctx): string {
   const conv = new Map(EXP.map(x => [x, [salesTotal(x), sumDays(X[x]?.held, mdays)] as [number, number]]))
   const [cpp, ch] = conv.get(ownX)!
 
-  const convTd = (x: string, pp: number, gh: number, closed: boolean, tip: string, extra = '') => {
+  const convTd = (x: string, pp: number, gh: number, done: boolean, tip: string, extra = '') => {
     const cn = (xp(x).conv || 0) / 100
     if (!gh) return `<td class="c plain${extra} conv"><b>—</b></td>`
     const r = pp / gh
-    const cls = !closed ? 'now' : cn ? status(r / cn)[0] : 'plain'
-    const live = closed ? ` data-x="${esc(pk(x))}" data-k="conv" data-v="${r.toFixed(6)}" data-n="1"` : ''
+    // неделя идёт: часть проведённых ещё оплатит, поэтому недобор цветом не отмечается
+    const cls = cn && (done || r >= cn) ? status(r / cn)[0] : 'plain'
+    const live = done ? ` data-x="${esc(pk(x))}" data-k="conv" data-v="${r.toFixed(6)}" data-n="1"` : ''
     return `<td class="c ${cls}${extra} conv"${live} data-tip="${esc(tip)}"><b>${pct(r)}</b><small>${t('{a} из {b}', { a: fmt(pp), b: fmt(gh) })}</small></td>`
   }
   const wdays = (i: number) => {
@@ -739,60 +801,69 @@ function expertBlock(c: Ctx): string {
   const nd = ev.length
   const doneDays = ev.map(d => X[ownX]?.done[d] || 0)
   const doneSum = doneDays.reduce((a, b) => a + b, 0)
-  const doneWeeks = s.weeks.map((w, i) => [w, i] as const).filter(([w]) => w.done)
-  const sales = doneWeeks.reduce((a, [, i]) => a + salesWeek(ownX, i), 0)
-  const sweeks = doneWeeks.reduce((a, [w]) => a + w.ndays, 0) / 5
+  const sales = sumDays(X[ownX]?.sales, allDays.filter(d => d < c.today))
+  const sweeks = nd / 5
+  const doneNow = X[ownX]?.done[c.today] || 0
   const cnorm = (p.conv || 0) / 100
   const crate = ch ? cpp / ch : 0
+  const settled = s.weeks.some(w => w.done)   // пока ни одна неделя не закончилась, недобор по конверсии не отмечается
   const bdays = s.bookNdays
+  const bper = s.begun.length ? span2(s.begun[0].ca, s.begun[s.begun.length - 1].cb) : ''
   const toOther = other.map(x => [x, c.r.v2?.bookedTo[ownX]?.[x] || 0] as const)
   const cd = p.conduct
   const sw = p.salesWeek
 
-  type Tile = [string, string, string, number | null, string]
+  type Tile = [string, string, string, number | null, string, [St, string]?]
   const tiles: Tile[] = [
     [t('Наборов в день'), fmt(s.offAvg), p.dials ? t('план {n}', { n: fmt(p.dials) }) : t('план не задан'),
-      p.dials ? s.offAvg / p.dials : null, p.dials ? daysOk(s.offOk, nd) : ''],
+      p.dials && nd ? s.offAvg / p.dials : null, p.dials && nd ? daysOk(s.offOk, nd) : ''],
     [t('Разговора в день'), hm(s.talkAvg), p.talkMin ? t('план {n}', { n: hm(p.talkMin) }) : t('план не задан'),
-      p.talkMin ? s.talkAvg / p.talkMin : null, p.talkMin ? daysOk(s.talkOk, nd) : ''],
+      p.talkMin && nd ? s.talkAvg / p.talkMin : null, p.talkMin && nd ? daysOk(s.talkOk, nd) : ''],
     [t('Назначил(-а) в будний день'), fmt(bdays ? s.bookFact / bdays : 0),
       p.bookDay != null ? t('план {n}', { n: num1(p.bookDay) }) : t('план не задан'),
       s.bookPlan ? s.bookFact / s.bookPlan : null,
       (s.bookPlan != null
-        ? t('за закрытые недели: {f} из плана {p}', { f: fmt(s.bookFact), p: fmt(s.bookPlan) })
-        : t('за закрытые недели: {f}', { f: fmt(s.bookFact) }))
+        ? t('за {span}: {f} из плана {p}', { span: bper, f: fmt(s.bookFact), p: fmt(s.bookPlan) })
+        : t('за {span}: {f}', { span: bper, f: fmt(s.bookFact) }))
       + t('; за месяц — {n}', { n: fmt(s.bookMonth) })
-      + (toOther.length ? t(', из них к другим экспертам: {list}', { list: toOther.map(([x, n]) => `${x} — ${fmt(n)}`).join(', ') }) : '')],
+      + (toOther.length ? t(', из них к другим экспертам: {list}', { list: toOther.map(([x, n]) => `${x} — ${fmt(n)}`).join(', ') }) : ''),
+      pace(s.bookFact, s.bookPlan, s.bookLeft)],
     [t('Проведено в день'), fmt(nd ? doneSum / nd : 0), cd ? t('план {n}', { n: conductTxt(cd)! }) : t('план не задан'),
       cd && nd ? doneSum / nd / cd[0] : null,
-      cd
+      (cd
         ? t('за {days}: {sum} из плана {plan}; от {lo} в день — {k} из {n}', {
           days: nbsp(nd, 'будний день', 'будних дня', 'будних дней'), sum: fmt(doneSum), plan: fmt(cd[0] * nd), lo: cd[0],
           k: fmt(doneDays.filter(x => x >= cd[0]).length), n: nbsp(nd, 'дня', 'дней', 'дней'),
         })
-        : t('за {days}: {sum}', { days: nbsp(nd, 'будний день', 'будних дня', 'будних дней'), sum: fmt(doneSum) })],
+        : t('за {days}: {sum}', { days: nbsp(nd, 'будний день', 'будних дня', 'будних дней'), sum: fmt(doneSum) }))
+      + (c.wdSet.has(c.today) ? t('; сегодня — {n}', { n: fmt(doneNow) }) : '')],
     [t('Продажи в среднем за неделю'), fmt(sweeks ? sales / sweeks : 0), sw ? t('план {n}', { n: fmt(sw) }) : t('план не задан'),
-      sw ? (sweeks ? sales / sweeks / sw : 0) : null,
+      sw && sweeks ? sales / sweeks / sw : null,
       sw
-        ? t('оплаты по дню, когда пришли деньги, за закрытые недели: {n} из плана {plan}', { n: fmt(sales), plan: fmt(sw * sweeks) })
-        : t('оплаты по дню, когда пришли деньги, за закрытые недели: {n}', { n: fmt(sales) })],
+        ? t('оплаты по дню, когда пришли деньги, за {days}: {n} из плана {plan}', { days: nbsp(nd, 'будний день', 'будних дня', 'будних дней'), n: fmt(sales), plan: fmt(sw * sweeks) })
+        : t('оплаты по дню, когда пришли деньги, за {days}: {n}', { days: nbsp(nd, 'будний день', 'будних дня', 'будних дней'), n: fmt(sales) })],
     [t('Конверсия в продажу'), pct(crate), cnorm ? t('норма {pct}', { pct: pct(cnorm) }) : t('норма не задана'),
-      cnorm ? crate / cnorm : null,
+      cnorm && ch ? crate / cnorm : null,
       t('за месяц {n} на {h} проведённых', { n: nbsp(cpp, 'оплата', 'оплаты', 'оплат'), h: fmt(ch) })
       + (sw && cd ? t('; для {sw} продаж в неделю нужно {lo}–{hi}', { sw, lo: pct(sw / (cd[1] * 5)), hi: pct(sw / (cd[0] * 5)) }) : '')
       + (other.length
         ? t('; у других экспертов: {list}', { list: other.map(x => { const [a, b] = conv.get(x)!; return `${x} — ${pct(b ? a / b : 0)}` }).join(', ') })
-        : '')],
+        : ''),
+      settled || crate >= cnorm ? undefined : ['na', '']],
   ]
-  const tl = tiles.map(([a, b, cc, pc, n]) =>
+  const tl = tiles.map(([a, b, cc, pc, n, st]) =>
     `<div class="tile"><div class="t-l">${esc(a)}</div><div class="t-v">${esc(b)}</div>`
-    + (pc != null ? `<div class="t-p">${mark(pc)}<span>${esc(cc)}</span></div>` : `<div class="t-p">${esc(cc)}</div>`)
+    + (pc != null ? `<div class="t-p">${mark(pc, pc, false, st)}<span>${esc(cc)}</span></div>` : `<div class="t-p">${esc(cc)}</div>`)
     + `<div class="t-n">${esc(n)}</div></div>`).join('')
 
   const tot = new Map(EXP.map(x => [x, { b: 0, h: 0 }]))
   const rows = s.weeks.map((w, i) => {
     const wd = wdays(i)
-    const nwd = wd.filter(d => wday(d) < 5 && (w.done || d < c.today)).length
+    const run = !w.done && !w.soon
+    const full = wd.filter(d => wday(d) < 5)
+    const nwd = full.length
+    const gone = full.filter(d => d <= c.today).length   // у идущей недели проведённое делится на дни по сегодня
+    const left = full.filter(d => d >= c.today).length
     const tds: string[] = []
     for (const x of EXP) {
       if (tds.length) tds.push('<td class="gs"></td>')
@@ -803,20 +874,22 @@ function expertBlock(c: Ctx): string {
       const tt = tot.get(x)!
       tt.b += gb; tt.h += gh
       const q = xp(x)
-      const cell = (v: number, key: string, val: number | null, perday = true) => {
-        const goal = val ? val * (key === 'sales_week' || key === 'book_week' ? nwd / 5 : nwd) : null
-        const cls = !w.done || !nwd ? 'now' : !goal ? 'plain' : status(v / goal)[0]
+      const cell = (v: number, key: string, val: number | null, per = nwd) => {
+        if (w.soon) return `<td class="c now">${v ? `<b>${fmt(v)}</b>` : ''}</td>`
+        const k = key === 'sales_week' || key === 'book_week' ? (val || 0) / 5 : val || 0
+        const st = pace(v, k * nwd, run ? k * left : 0)[0]
         const live = w.done && nwd ? ` data-x="${esc(pk(x))}" data-k="${key}" data-v="${v}" data-n="${nwd}"` : ''
-        const sm = perday && nwd ? `<small>${t('{n} в день', { n: fmt(v / nwd) })}</small>` : ''
-        return `<td class="c ${cls}"${live}><b>${fmt(v)}</b>${sm}</td>`
+        const sm = per ? `<small>${t('{n} в день', { n: fmt(v / per) })}</small>` : ''
+        return `<td class="c ${st === 'na' ? 'plain' : st}"${live}><b>${fmt(v)}</b>${sm}</td>`
       }
       tds.push(isOwn ? cell(gb, bookKey(q), q.book) : cell(gb, 'book_day', q.expBook))
-      tds.push(cell(gh, 'conduct_day', q.conduct?.[0] ?? null))
-      tds.push(cell(swk, 'sales_week', q.salesWeek, false))
+      tds.push(cell(gh, 'conduct_day', q.conduct?.[0] ?? null, run ? gone : nwd))
+      tds.push(cell(swk, 'sales_week', q.salesWeek, 0))
+      if (w.soon) { tds.push('<td class="c now conv"></td>'); continue }
       tds.push(convTd(x, swk, gh, w.done && nwd > 0,
         t('{who}, неделя {week}: {n} на {h} проведённых', { who: x, week: w.label, n: nbsp(swk, 'оплата', 'оплаты', 'оплат'), h: fmt(gh) })))
     }
-    return `<tr><th class="who">${w.label}${w.done ? '' : `<small>${t('идёт')}</small>`}</th>${tds.join('')}</tr>`
+    return `<tr><th class="who">${w.label}${run ? `<small>${t('идёт')}</small>` : ''}</th>${tds.join('')}</tr>`
   })
   const ttd: string[] = []
   for (const x of EXP) {
@@ -825,7 +898,7 @@ function expertBlock(c: Ctx): string {
     const st = salesTotal(x)
     ttd.push(`<td class="c plain tot"><b>${fmt(tt.b)}</b></td>`, `<td class="c plain tot"><b>${fmt(tt.h)}</b></td>`,
       `<td class="c plain tot"><b>${fmt(st)}</b></td>`,
-      convTd(x, st, tt.h, true, t('{who}, за месяц: {n} на {h} проведённых', { who: x, n: nbsp(st, 'оплата', 'оплаты', 'оплат'), h: fmt(tt.h) }), ' tot'))
+      convTd(x, st, tt.h, settled, t('{who}, за месяц: {n} на {h} проведённых', { who: x, n: nbsp(st, 'оплата', 'оплаты', 'оплат'), h: fmt(tt.h) }), ' tot'))
   }
   rows.push(`<tr class="totrow"><th class="who">${t('За месяц')}</th>${ttd.join('')}</tr>`)
 
@@ -1204,7 +1277,7 @@ function earnCard(c: Ctx, h: Person, grids: HvGrid[]): string {
   const dplanM = (p.dials || 0) * dall
   const dfact = s.offTotal
   const okl = Math.round(base * share)
-  const wks = s.weeks.map(w => [w.label, w.held, !w.done] as const)
+  const wks = s.weeks.map(w => [w.label, w.held, !w.done && !w.soon] as const)
   const held = wks.reduce((a, w) => a + w[1], 0)
   const bon = wks.reduce((a, w) => a + stepOf(w[1], grid), 0)
   const total = okl + held * per + bon
@@ -1322,14 +1395,13 @@ function method(c: Ctx): string {
   const fails = Object.entries(c.fails).sort(([a], [b]) => a.localeCompare(b)).map(([d, w]) => `${ddmm(d)} — ${failWhy(w)}`).join('; ')
   const wa = c.hunters.filter(h => h.s.wa[0]).map(h =>
     t('{who} — {n}, разговор {time}', { who: h.short, n: nbsp(h.s.wa[0], 'звонок', 'звонка', 'звонков'), time: hm(h.s.wa[1]) })).join('; ')
-  const hourRule = t('час с {h0}:00 до {h1}:00, в котором не меньше {n} наборов (у каждого человека свои значения)',
-    { h0: HV_DEFAULT.dayStart! / 60, h1: HV_DEFAULT.dayEnd! / 60, n: HV_DEFAULT.perHour! })
+  const hourRule = t('час с {h0}:00 до {h1}:00, в котором не меньше {n} наборов (у каждого человека свои значения)', hourRuleOf(c))
   const items = [
     t('Звонки — записи телефонии из таблицы звонков; записи, пришедшие и предоплаты — «Итоги» таблицы собеседований, раздел «По хантерам»{zap}.', { zap: zapli }),
     t('Набор — исходящий звонок или принятый входящий, из которых вычтены сброшенные самим сотрудником до ответа, плюс звонки по WhatsApp. Вторая цифра в клетке — сколько из них дошли до телефона клиента: без звонков, оборванных ошибкой связи, кодом оператора или запретом.'),
-    t('Норма спрашивается за прошедшие будние дни, с первого рабочего дня человека. Выходные в «За месяц» входят, в норму дня — нет.'),
+    t('Наборы, разговор и часы в карточке — по вчерашний день включительно: сегодняшний день не входит ни в план, ни в факт, пока не закончится. Норма — за прошедшие будние дни, с первого рабочего дня человека. Выходные в «За месяц» входят, в норму дня — нет. Сегодняшние цифры — в таблицах по дням.'),
     t('День сбоя телефонии остаётся в плане и в оценке: недобор хантер добирает в другие дни. В этом месяце: {list}.', { list: fails || t('нет') }),
-    t('Записи и доходимость в карточке — за закрытые недели; текущая неделя видна в таблице по неделям и в итог не входит, пока не закончится.'),
+    t('Записи и доходимость — на текущий момент, по тем же числам, что таблица собеседований: идущая неделя считается целиком, вместе с записями на её оставшиеся дни. Пока неделя идёт, цвет показывает отставание только за прошедшие дни, а консультации, время которых ещё не наступило, не портят доходимость.'),
     t('Неделя записей — по дате консультации, с понедельника по субботу, как в «Итогах». Первая неделя новенького урезает план по дням с выхода.'),
     t('Звонки по WhatsApp телефония не видит, их вносят руками. Они идут в факт: в наборы, в разговоры и в их минуты. Время звонка у них не записывается, поэтому в часы с работой и в перерыв они не попадают. Строка листа месяца «Наборы без сброса» WhatsApp не включает, поэтому наборы на странице больше неё. В этом месяце: {list}.', { list: wa || t('нет') }),
     t('Заработок — оклад, умноженный на долю нормы разговора за месяц (не больше 100%; разговор вместе с WhatsApp), плюс ставка за каждого, кто пришёл на консультацию по записи хантера, плюс бонус по сетке за каждую неделю. Норма месяца — дневная норма, умноженная на все будние дни месяца, и у новенького тоже. В заработок за месяц идут только его дни: неделя на стыке месяцев делится по границе месяца. Наборы в карточке — план и факт работы, на сумму не влияют.'),
@@ -1354,7 +1426,7 @@ function main(c: Ctx): string {
 
 /**
  * Страница раздела «Хантеры» (v2) без корня: обёртка кладёт её в `<div class="hv2">`.
- * today — «ГГГГ-ММ-ДД»: дни с него и позже считаются ещё не прошедшими.
+ * today — «ГГГГ-ММ-ДД»: средние и «план и факт» — по вчерашний день, таблицы по дням и записи — на текущий момент.
  */
 export function renderHunters2(report: HunterReport, today: string): string {
   const c = buildCtx(report, today)
@@ -1364,7 +1436,8 @@ export function renderHunters2(report: HunterReport, today: string): string {
   const heatSec = (title: string, lead: string, kind: Kind) =>
     `<section><h2>${title}</h2><p class="lead">${lead}</p>${has ? heat(c, kind) + heatLegend(c, kind) : none}</section>`
   return main(c)
-    + `<section><h2>${t('План и факт за месяц')}</h2><p class="lead">${t('Норма спрашивается за каждый прошедший будний день, включая день сбоя телефонии: недобор хантер добирает в другие дни. Черта на полосе — 100% плана.')}</p>`
+    + `<section><h2>${t('План и факт за месяц')}</h2><p class="lead">${c.today > c.last || c.today <= c.first ? ''
+      : `${t('Наборы, разговор и часы — по вчерашний день, {date}: сегодня не входит ни в план, ни в факт. Записи и пришедшие — на текущий момент.', { date: ddmm(addDays(c.today, -1)) })} `}${t('Норма спрашивается за каждый прошедший будний день, включая день сбоя телефонии: недобор хантер добирает в другие дни. Черта на полосе — 100% плана.')}</p>`
     + (has ? `<div class="cards pf">${c.hunters.map(h => card(c, h)).join('')}</div>` : none) + '</section>'
     + heatSec(t('Наборы по дням'), t('Сколько наборов хантер сделал в каждый будний день против дневной нормы. Наведите на клетку — там разбивка звонков за день.'), 'dials')
     + heatSec(t('Время разговора по дням'), t('Сколько минут хантер проговорил с клиентами за будний день, часы:минуты, против дневной нормы.'), 'talk')

@@ -78,7 +78,8 @@ export async function GET(req: NextRequest) {
     if (action === 'hunters') {
       const month = searchParams.get('month')
       if (!month) return NextResponse.json({ error: 'month required' }, { status: 400 })
-      if (searchParams.get('fresh') === '1') revalidateTag(`crm-hunters:${month}`, 'max')
+      // expire: 0 — следующий ответ уже свежий; 'max' сперва отдал бы старое и пересчитал в фоне
+      if (searchParams.get('fresh') === '1') revalidateTag(`crm-hunters:${month}`, { expire: 0 })
       // деньги, связи аккаунтов и список «кто видит» — по правам человека, вне общего кэша
       return NextResponse.json(await withAccess(await getHunterReportV2(month), userId))
     }
@@ -214,7 +215,7 @@ export async function POST(req: NextRequest) {
     }
     if (action === 'saveHunterNote') {
       await saveHunterNote(body.monthKey, String(body.note ?? ''))
-      if (body.monthKey) revalidateTag(`crm-hunters:${body.monthKey}`, 'max')
+      if (body.monthKey) revalidateTag(`crm-hunters:${body.monthKey}`, { expire: 0 })
       return NextResponse.json({ ok: true })
     }
     // Ручная фиксация месяца: снимок статистики, пока сырые звонки ещё не уехали в архив

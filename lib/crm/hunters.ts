@@ -1,4 +1,3 @@
-import { unstable_cache } from 'next/cache'
 import { sheetValuesFrom } from './sheets'
 import { getHunters, getHunterSettings, getHunterNotes, getHunterNorms, saveHunterNorms, type StoredNorms } from './settings'
 import { isDemoReadOnly } from '@/lib/demo/read-only'
@@ -14,8 +13,6 @@ import type {
 // из которой считается воронка. У сервисного аккаунта доступ к обеим есть.
 export const CALLS_SHEET = '1Nq7EmiXI6r6MYoxENGX0TmIc_Qfpr9yDAVutRfNPZF8'
 export const SOB_SHEET = '1rticueeQT_WDFCLdAYeBEZSmQhWTfmYaVPmUdwKOYQQ'
-
-const CACHE_SECONDS = 900
 
 const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
                 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь']
@@ -609,7 +606,8 @@ async function withLiveSettings(report: HunterReport): Promise<HunterReport> {
   }
 }
 
-async function buildReport(monthKey: string): Promise<HunterReport> {
+/** Отчёт месяца без кэша: кэширует его getHunterReportV2 вместе со своими данными. */
+export async function buildReport(monthKey: string): Promise<HunterReport> {
   if (monthEnded(monthKey)) {
     const snap = await readSnapshot(`hunters:${monthKey}`)
     if (snap) return withLiveSettings({ ...(snap as unknown as HunterReport), frozen: true })
@@ -620,12 +618,4 @@ async function buildReport(monthKey: string): Promise<HunterReport> {
     try { await writeSnapshot(`hunters:${monthKey}`, report); return { ...report, frozen: true } } catch {}
   }
   return { ...report, frozen: false }
-}
-
-export function getHunterReport(monthKey: string): Promise<HunterReport> {
-  return unstable_cache(
-    () => buildReport(monthKey),
-    ['crm-hunters', monthKey],
-    { revalidate: CACHE_SECONDS, tags: ['crm', `crm-hunters:${monthKey}`] },
-  )()
 }

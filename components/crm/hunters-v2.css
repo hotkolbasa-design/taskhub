@@ -36,7 +36,7 @@
 .hv2 .fill.ok{background:var(--green)}
 .hv2 .fill.warn{background:var(--yellow)}
 .hv2 .fill.bad{background:var(--red)}
-.hv2 .fill.now{background:var(--border)}
+.hv2 .fill.now{background:color-mix(in srgb,var(--text2) 55%,var(--surface2))}
 .hv2 .tick{position:absolute;top:-3px;bottom:-3px;left:80%;width:2px;background:var(--text);opacity:.5;border-radius:1px}
 .hv2 .fun{margin-top:14px;background:var(--bg);border-radius:12px;padding:10px 12px}
 .hv2 .fun-t{font-size:12.5px;color:var(--text);font-weight:500;margin-bottom:2px}
@@ -191,6 +191,7 @@
 .hv2 .heat thead th.fail{color:var(--red)}
 .hv2 .heat th em{display:block;font-style:normal;font-size:12px;font-weight:600;color:var(--red);margin-bottom:1px}
 .hv2 .heat th.now{color:var(--text)}
+.hv2 .heat th.today{color:var(--accent);font-weight:700}
 .hv2 .heat th.who{text-align:left;color:var(--text);font-size:13px;font-weight:600;padding-right:8px;min-width:88px;position:sticky;left:0;background:var(--surface);z-index:1;vertical-align:middle}
 .hv2 .heat th.who small,.hv2 .heat th small{display:block;font-weight:400;color:var(--text2);font-size:12px}
 .hv2 .heat th.avgh{color:var(--text);font-weight:600;padding-left:18px;white-space:normal;text-align:left}
@@ -205,6 +206,7 @@
 .hv2 .heat td.c.fail{background-image:repeating-linear-gradient(45deg,transparent 0 4px,color-mix(in srgb,var(--text) 13%,transparent) 4px 6px)!important}
 .hv2 .sw.fail{background:var(--surface2) repeating-linear-gradient(45deg,transparent 0 4px,color-mix(in srgb,var(--text) 13%,transparent) 4px 6px)}
 .hv2 .heat td.c.plain{color:var(--text)}
+.hv2 .heat td.c.today,.hv2 .sw.today{box-shadow:inset 0 0 0 1.5px var(--accent)}
 .hv2 .heat td.c.off{background:transparent!important;color:var(--text2);box-shadow:inset 0 0 0 1px var(--border)}
 .hv2 .heat td.c{height:46px}
 .hv2 table.heat.days{table-layout:fixed;width:100%;min-width:calc(var(--n) * 41px + 420px)}
@@ -213,6 +215,10 @@
 .hv2 .heat.days td.c{padding:2px}
 .hv2 .heat th.who{white-space:normal}
 .hv2 .heat td.avg{padding:0 0 0 8px}
+/* «Среднее» стоит на месте, пока дни прокручиваются вбок: в узком окне его срезало краем */
+@media (min-width:901px){
+  .hv2 .heat td.avg,.hv2 .heat th.avgh{position:sticky;right:11px;z-index:1;background:var(--surface);box-shadow:11px 0 0 var(--surface),0 3px 0 var(--surface),11px 3px 0 var(--surface)}
+}
 .hv2 .av{display:flex;gap:3px;height:46px}
 .hv2 .av-m{flex:1;min-width:0;display:flex;align-items:center;gap:10px;padding:6px 10px;border-radius:6px;background:var(--surface2);text-align:left}
 .hv2 .av-n{flex:none;min-width:40px;text-align:center;line-height:1.25}
@@ -246,8 +252,9 @@
 .hv2 .wk col.cw{width:100px}
 .hv2 .wk col.cr{width:190px}
 .hv2 .wk col.ct{width:150px}
-.hv2 .wk thead th{font-weight:500;color:var(--text2);font-size:12px;padding:2px 4px 6px;text-align:center;white-space:nowrap}
-.hv2 .wk thead th small{display:block;font-size:12px}
+.hv2 .wk thead th{font-weight:500;color:var(--text2);font-size:12px;padding:2px 4px 6px;text-align:center;vertical-align:top;white-space:nowrap}
+.hv2 .wk thead th small{display:block;font-size:12px;white-space:normal}
+.hv2 .wk thead th small.run{color:var(--accent);font-weight:600}
 .hv2 .wk thead th.toth{color:var(--text);font-weight:600}
 .hv2 .wk th.who{text-align:left;font-size:13.5px;font-weight:600;min-width:92px;position:sticky;left:0;background:var(--surface);z-index:1;padding-right:6px}
 .hv2 .wk th.rl{text-align:left;font-weight:500;font-size:12.5px;white-space:nowrap;padding-right:8px;min-width:118px}

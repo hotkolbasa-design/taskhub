@@ -20,6 +20,8 @@ async function fetchReport(monthKey: string, fresh: boolean): Promise<HunterRepo
   return (await res.json()) as HunterReport
 }
 
+const REFRESH_MS = 5 * 60_000
+
 export function HuntersV2({ monthKey }: { monthKey: string }) {
   const [report, setReport] = useState<HunterReport | null>(null)
   const [loading, setLoading] = useState(true)
@@ -30,6 +32,7 @@ export function HuntersV2({ monthKey }: { monthKey: string }) {
   // раскрытые группы и прочее состояние вида: страница перерисовывается после каждой правки
   const uiRef = useRef<Record<string, unknown>>({})
   const focusRef = useRef<string | null>(null)
+  const scrollRef = useRef<number[] | null>(null)
 
   const load = useCallback(async (fresh: boolean) => {
     if (fresh) setRefreshing(true)
@@ -50,10 +53,40 @@ export function HuntersV2({ monthKey }: { monthKey: string }) {
     return () => { alive = false }
   }, [monthKey])
 
+  // страница перерисовывается целиком — запоминаем фокус и прокрутку таблиц вбок
   const rememberFocus = () => {
     const el = document.activeElement as HTMLElement | null
     focusRef.current = rootRef.current?.contains(el) ? el?.closest('[data-fk]')?.getAttribute('data-fk') ?? null : null
+    scrollRef.current = [...(rootRef.current?.querySelectorAll('.scroll') ?? [])].map(x => x.scrollLeft)
   }
+
+  // Хантеры держат раздел открытым весь день: идущий месяц подтягивается сам раз в пять минут и при возврате
+  // на вкладку. Пока человек печатает или открыт список — не трогаем, чтобы не сбить ввод
+  const computedAt = report?.computedAt
+  const liveMonth = !!report && report.monthKey >= report.today.slice(0, 7)
+  useEffect(() => {
+    if (!computedAt || !liveMonth) return
+    let busy = false
+    let alive = true
+    const tick = async () => {
+      if (busy || document.hidden || Date.now() - Date.parse(computedAt) < REFRESH_MS) return
+      const root = rootRef.current
+      const typing = () => {
+        const el = document.activeElement
+        return !!root?.querySelector('.hv2-pop:not([hidden])')
+          || (!!root?.contains(el) && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement))
+      }
+      if (typing()) return
+      busy = true
+      try {
+        const next = await fetchReport(monthKey, false)
+        if (alive && !typing()) { rememberFocus(); setReport(next) }
+      } catch {} finally { busy = false }
+    }
+    const timer = setInterval(tick, 60_000)
+    document.addEventListener('visibilitychange', tick)
+    return () => { alive = false; clearInterval(timer); document.removeEventListener('visibilitychange', tick) }
+  }, [monthKey, computedAt, liveMonth])
 
   const save = useCallback(async (patch: HvPatch): Promise<boolean> => {
     try {
@@ -114,6 +147,15 @@ export function HuntersV2({ monthKey }: { monthKey: string }) {
     const detach = attachHunters2(root, { report, save, saveNote, saveRoster, ui: uiRef.current })
     const key = focusRef.current
     focusRef.current = null
+    const left = scrollRef.current
+    scrollRef.current = null
+    root.querySelectorAll('.scroll').forEach((x, i) => {
+      if (left) { if (left[i]) x.scrollLeft = left[i]; return }
+      // первое открытие: сегодняшний день должен быть виден без прокрутки
+      const day = x.querySelector('th.today')?.getBoundingClientRect()
+      const avg = x.querySelector('th.avgh')?.getBoundingClientRect()
+      if (day && avg) x.scrollLeft += Math.max(0, day.right + day.width - Math.min(avg.left, x.getBoundingClientRect().right))
+    })
     if (key) {
       const el = root.querySelector<HTMLElement>(`[data-fk="${CSS.escape(key)}"]`)
       if (el) {
