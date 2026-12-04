@@ -1062,26 +1062,11 @@ function gridCard(g: HvGrid, grids: HvGrid[], cols: Col[]): string {
 }
 
 /** Сетка для того, кто нормы только смотрит: без полей и кнопок. */
-function gridCardRo(g: HvGrid): string {
-  const steps = g.steps.filter(x => x.from && x.from > 0)
-  return `<div class="gridc ro" data-gid="${esc(g.id)}"><div class="gname-t">${esc(g.name.trim() || t('Без названия'))}</div>`
-    + `<table class="gridt"><thead><tr><th>${t('Пришли за неделю, от')}</th><th>${t('Бонус за неделю, ₸')}</th></tr></thead><tbody>`
-    + (steps.length
-      ? steps.map(x => `<tr><td>${fmt(x.from)}</td><td>${x.sum ? fmt(x.sum) : '—'}</td></tr>`).join('')
-      : `<tr><td colspan="2" class="r-empty">${t('Ступеней нет.')}</td></tr>`)
-    + '</tbody></table></div>'
-}
-
 function rosterBlock(c: Ctx): string {
   const roster = c.r.roster ?? []
   const head = `<div id="sostav"><h3>${t('Состав хантеров')}</h3>`
     + `<p>${t('Список задаёт, с кого спрашивают нормы и кому считают зарплату. Доля ставки нужна тем, кто занят не только звонками: по ней делится месячный план записей. Хранится список в таблице маркетинга, в коде имён нет.')}</p>`
-    + (c.mgr ? `<p>${t('Новый хантер появится здесь сам, под таблицей, — после первых звонков или записей. Нажмите «Добавить», затем выше заполните его столбец: нормы, первый рабочий день, оклад, ставку и сетку.')}</p>` : '')
-  if (!c.mgr) {
-    const rows = roster.map(h => `<tr><td>${esc(h.name)}</td><td>${esc(String(h.share).replace('.', DEC))}</td></tr>`).join('')
-    return head + `<div class="rwrap"><table class="rost"><thead><tr><th>${t('Хантер')}</th><th>${t('Доля ставки')}</th></tr></thead>`
-      + `<tbody>${rows || `<tr><td colspan="2" class="r-empty">${t('Список пуст.')}</td></tr>`}</tbody></table></div></div>`
-  }
+    + `<p>${t('Новый хантер появится здесь сам, под таблицей, — после первых звонков или записей. Нажмите «Добавить», затем выше заполните его столбец: нормы, первый рабочий день, оклад, ставку и сетку.')}</p>`
   const cand = (c.r.candidates ?? []).filter(x => !roster.some(h => h.name === x.name))
   const rows = roster.map(h => {
     const n = esc(h.name)
@@ -1138,15 +1123,88 @@ function expertsBlock(c: Ctx): string {
     + (candH || `<p class="r-empty">${t('Новых имён в Битриксе сейчас нет.')}</p>`) + '</div></div>'
 }
 
+/** Нормы и оплата глазами самого сотрудника: один человек, карточками, без чужих столбцов. */
+function myNorms(c: Ctx): string {
+  const cl = columns(c).find(x => x.key === c.r.access?.me)
+  if (!cl) return ''
+  const { p, h } = cl
+  const d = c.r.cfg?.dates?.[cl.key]
+  const n = (v: number | null | undefined) => (v == null ? '—' : fmt(v))
+  const big = (a: [string, string][]) =>
+    `<div class="mn-big">${a.map(([v, l]) => `<div><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('')}</div>`
+  const dl = (a: ([string, string] | null)[]) => {
+    const rows = a.filter(x => x !== null)
+    return rows.length ? `<dl>${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` : ''
+  }
+  const box = (title: string, body: string, cls = '') => `<div class="card${cls}"><h3>${esc(title)}</h3>${body}</div>`
+  const cards: string[] = []
+
+  if (h) {
+    cards.push(box(t('Звонки за будний день'),
+      big([[n(p.dials), t('наборов, с WhatsApp')], [p.talkMin ? hm(p.talkMin) : '—', t('разговора')]])
+      + dl([
+        [t('Рабочий день'), `${hm(p.dayStart)}–${hm(p.dayEnd)}`],
+        p.hours ? [t('Часов с работой'), fmt(p.hours)] : null,
+        [t('Час засчитывается'), t('от {n} наборов', { n: p.perHour })],
+        d?.start ? [t('Первый рабочий день'), ddmmyyyy(d.start)] : null,
+        d?.end ? [t('Последний рабочий день'), ddmmyyyy(d.end)] : null,
+      ])))
+    const pct = pos(cl.cfg.heldPct)
+    // проценты целые: доля 0.55 в дробях дала бы лишнего человека при округлении вверх
+    const come = p.book != null && pct != null ? Math.ceil(p.book * pct / 100) : null
+    cards.push(box(p.daily ? t('Записи за будний день') : t('Записи на консультацию за неделю'),
+      big([[n(p.book), t('записать')], [n(come), t('должны прийти')]])
+      + (pct != null ? `<div class="mn-bar"><i style="width:${Math.min(100, pct)}%"></i></div>` : '')
+      + dl([pct != null ? [t('Доходимость'), `${pct}%`] : null, [t('Эксперт'), t('любой')]])))
+  }
+  if (cl.exp && c.exp) {
+    cards.push(box(t('Ваши консультации'),
+      big([[p.conduct ? (p.conduct[0] === p.conduct[1] ? fmt(p.conduct[0]) : `${p.conduct[0]}–${p.conduct[1]}`) : '—', t('провести в день')],
+        [n(p.salesWeek), t('продаж в неделю')]])
+      + dl([
+        !h && p.expBook ? [t('Назначено к вам в будний день'), fmt(p.expBook)] : null,
+        p.conv ? [t('Конверсия в продажу'), `${p.conv}%`] : null,
+      ])))
+  }
+  const cols = Math.max(2, cards.length)
+  if (h) cards.push(myPay(c, p))
+
+  return `<section id="normy"><h2>${h ? t('Ваши нормы и условия оплаты') : t('Ваши нормы')}</h2>`
+    + `<p class="lead">${t('На {mon} {year} года. Их задаёт руководитель: если поменяет посреди месяца, весь месяц пересчитается по новым.', { mon: c.mon, year: c.mk.slice(0, 4) })}</p>`
+    + `<div class="mn" style="--n:${cols}">${cards.join('')}</div></section>`
+}
+
+function myPay(c: Ctx, p: Plan): string {
+  const grid = resolveGrids(c.r.cfg, c.mk).find(g => g.id === p.grid)
+  if (!p.base && !p.per && !grid) {
+    return `<div class="card mn-pay"><h3>${t('Оплата за работу хантера')}</h3>`
+      + `<p class="mn-n">${t('Оклад, ставка за пришедших и бонус вам не назначены.')}</p></div>`
+  }
+  const steps = (grid?.steps ?? []).flatMap(x => (x.from && x.from > 0 && x.sum ? [{ from: x.from, sum: x.sum }] : []))
+    .sort((a, b) => a.from - b.from)
+  const max = Math.max(...steps.map(x => x.sum))
+  const ladder = `<div class="lad">${steps.map((x, i) =>
+    `<div><b>${fmt(x.sum)} ₸</b><i style="height:${Math.round(x.sum / max * 52)}px;opacity:${(0.4 + 0.6 * (i + 1) / steps.length).toFixed(2)}"></i>`
+    + `<span>${t('от {n} человек', { n: x.from })}</span></div>`).join('')}</div>`
+  const no = t('Пока не назначен.')
+  const col = (k: string, sum: number | null, note: string) =>
+    `<div><div class="mn-k">${k}</div><div class="mn-s">${fmt(sum || 0)} ₸</div><p class="mn-n">${note}</p></div>`
+  return `<div class="card mn-pay"><h3>${t('Оплата')}</h3><div class="mn-cols">`
+    + col(t('Оклад за месяц'), p.base, !p.base ? no : p.talkMin
+      ? t('Полный, если в среднем за будний день вышло {time} разговора. Вышло меньше — оклад меньше в той же доле.', { time: hm(p.talkMin) })
+      : t('Норма разговора не задана, поэтому оклад не начисляется.'))
+    + col(t('За каждого, кто пришёл'), p.per, p.per ? t('На консультацию по вашей записи.') : t('Пока не назначена.'))
+    + (steps.length
+      ? `<div><div class="mn-k">${t('Бонус за неделю, если по вашим записям пришли')}</div>${ladder}`
+        + `<p class="mn-n">${t('С понедельника по субботу. Начисляется одна ступень, самая высокая из взятых.')}</p></div>`
+      : `<div><div class="mn-k">${t('Бонус за неделю')}</div><p class="mn-n">${p.grid === '0' ? t('Без бонуса') : no}</p></div>`)
+    + '</div></div>'
+}
+
 function norms(c: Ctx): string {
+  if (!c.mgr) return myNorms(c)
   const cols = columns(c)
   const grids = resolveGrids(c.r.cfg, c.mk)
-  // не руководитель нормы только смотрит; деньги сервер оставил ему лишь свои
-  const ro = !c.mgr
-  const me = c.r.access?.me ?? null
-  const mine = (cl: Col) => c.mgr || cl.key === me
-  const showPay = c.mgr || cols.some(cl => cl.h && cl.key === me)
-  const roTd = (v: string, ph: string) => `<td><span class="nro${v ? '' : ' ph'}">${esc(v || ph)}</span></td>`
   const accounts = c.r.accounts ?? []
   const links = c.r.links ?? {}
   const viewers = c.r.cfg?.viewers ?? null
@@ -1182,21 +1240,16 @@ function norms(c: Ctx): string {
       + `<span class="acc-s" data-x="${x}"><span class="st ${st}" aria-hidden="true">${status(st === 'ok' ? 1 : st === 'warn' ? 0.9 : 0)[1]}</span>`
       + `<span>${esc(note)}</span></span></td>`
   }
-  const I = (cl: Col, field: string, val: string | number | null | undefined, label: string, ph: string,
-    f: 'int' | 'pct' | 'range' = 'int', extra = '') =>
-    ro ? roTd(val == null ? '' : String(val), ph) : inp(cl, field, val, label, ph, f, extra)
-  const Off = (cl: Col, label: string, ph: string) => (ro ? roTd('', ph) : inpOff(cl, label, ph))
   const calls = (field: 'hours' | 'perHour', label: string): Cell => cl =>
-    cl.h ? I(cl, field, cl.cfg[field], label, t('не задана')) : Off(cl, label, t('не звонит'))
+    cl.h ? inp(cl, field, cl.cfg[field], label, t('не задана')) : inpOff(cl, label, t('не звонит'))
   const expLive = (field: 'expBook' | 'conduct' | 'salesWeek' | 'conv', key: string, label: string): Cell => cl =>
-    I(cl, field, cl.cfg[field], label, t('не задан'), field === 'conduct' ? 'range' : field === 'conv' ? 'pct' : 'int', live(cl, key))
+    inp(cl, field, cl.cfg[field], label, t('не задан'), field === 'conduct' ? 'range' : field === 'conv' ? 'pct' : 'int', live(cl, key))
   const hunterOnly = (fn: Cell): Cell => cl => (cl.h ? fn(cl) : nna(t('не хантер')))
 
   const bookCell: Cell = cl => {
     const label = t('план записей')
-    if (!cl.h) return Off(cl, label, t('не задан'))
+    if (!cl.h) return inpOff(cl, label, t('не задан'))
     const daily = cl.p.daily
-    if (ro) return roTd(cl.cfg.book == null ? '' : `${cl.cfg.book} ${daily ? t('в день') : t('в неделю')}`, t('не задан'))
     const key = daily ? 'book_day' : 'book_week'
     const x = esc(cl.key)
     return '<td><span class="bwrap">'
@@ -1208,13 +1261,11 @@ function norms(c: Ctx): string {
   }
   const workDay: Cell = cl => {
     if (!cl.h) return nna(t('не звонит'))
-    if (ro) return roTd(`${hm(cl.p.dayStart)}–${hm(cl.p.dayEnd)}`, '')
     return `<td><span class="tmw">${timePk(cl, hm(cl.p.dayStart), 'time', 'from', 'dayStart', t('рабочий день, с'))}`
       + `<span aria-hidden="true">–</span>${timePk(cl, hm(cl.p.dayEnd), 'time', 'to', 'dayEnd', t('рабочий день, до'))}</span></td>`
   }
   const gsel: Cell = cl => {
     const g = cl.p.grid
-    if (ro) return roTd(mine(cl) ? gridName(g, grids) : '', '—')
     const x = esc(cl.key)
     return `<td><button type="button" class="dd gsel${g ? '' : ' none'}" data-pay="grid" data-x="${x}" data-label="${esc(cl.label)}" data-g="${esc(g)}" data-fk="${x}|grid" `
       + `aria-haspopup="listbox" aria-expanded="false" aria-label="${esc(`${cl.label}: ${t('сетка бонуса за неделю')}`)}">`
@@ -1223,25 +1274,24 @@ function norms(c: Ctx): string {
 
   const money2 = (field: 'base' | 'per', label: string): Cell => hunterOnly(cl => {
     const v = cl.p[field]
-    return ro ? roTd(mine(cl) && v ? fmt(v) : '', '—') : money(cl, field, v, label)
+    return money(cl, field, v, label)
   })
   const date2 = (role: 'start' | 'end', ph: string, label: string): Cell => cl => {
     const d = dates[cl.key]?.[role] || ''
-    return ro ? roTd(d ? ddmmyyyy(d) : '', ph) : datePk(cl, d, role, ph, label)
+    return datePk(cl, d, role, ph, label)
   }
 
   const groups: [string, string, string[]][] = [
-    ...(ro ? [] : [['acc', t('Аккаунт'), [
-      nrow(t('Аккаунт в TaskHub'), t('чей столбец: человек видит свой заработок'), accCell)]] as [string, string, string[]]]),
+    ['acc', t('Аккаунт'), [
+      nrow(t('Аккаунт в TaskHub'), t('чей столбец: человек видит свой заработок'), accCell)]],
     ['calls', t('Звонки'), [
       nrow(t('Наборов в будний день'), t('зачтённых, с WhatsApp'), cl => (cl.h
-        ? I(cl, 'dials', cl.cfg.dials, t('наборов в будний день'), t('не задана'), 'int', ` data-pay="dials"`)
-        : Off(cl, t('наборов в будний день'), t('не звонит')))),
+        ? inp(cl, 'dials', cl.cfg.dials, t('наборов в будний день'), t('не задана'), 'int', ` data-pay="dials"`)
+        : inpOff(cl, t('наборов в будний день'), t('не звонит')))),
       nrow(t('Разговор в будний день'), t('часы и минуты; от него считается оклад'), cl => {
         if (!cl.h) return nna(t('не звонит'))
         const v = cl.p.talkMin ? hm(cl.p.talkMin) : ''
-        return ro ? roTd(v, t('не задана'))
-          : `<td>${timePk(cl, v, 'dur', 'talk', 'talkMin', t('разговор в будний день'), ' data-pay="talk"')}</td>`
+        return `<td>${timePk(cl, v, 'dur', 'talk', 'talkMin', t('разговор в будний день'), ' data-pay="talk"')}</td>`
       }),
       nrow(t('Часов с работой'), t('за рабочий день'), calls('hours', t('часов с работой'))),
       nrow(t('Наборов, чтобы час засчитался'), t('порог в час'), calls('perHour', t('наборов, чтобы час засчитался'))),
@@ -1253,8 +1303,8 @@ function norms(c: Ctx): string {
     ['book', t('Записи на консультацию'), [
       nrow(t('План записей'), t('сколько записал к любому эксперту — в неделю или в будний день'), bookCell),
       nrow(t('Доходимость'), t('пришли из записанных, %'), cl => (cl.h
-        ? I(cl, 'heldPct', cl.cfg.heldPct, t('доходимость'), t('не задана'), 'pct')
-        : Off(cl, t('доходимость'), t('не задана'))))]],
+        ? inp(cl, 'heldPct', cl.cfg.heldPct, t('доходимость'), t('не задана'), 'pct')
+        : inpOff(cl, t('доходимость'), t('не задана'))))]],
     ...(c.exp ? [['exp', t('Консультации — для того, кто их проводит'), [
       nrow(t('Назначено к эксперту в будний день'), t('записи к нему от всех хантеров'), cl => (cl.h
         ? nna(t('свои записи — в строке «План записей»'))
@@ -1262,12 +1312,12 @@ function norms(c: Ctx): string {
       nrow(t('Проведено в будний день'), t('одно число или «от–до»'), expLive('conduct', 'conduct_day', t('проведено в будний день'))),
       nrow(t('Продаж в неделю'), t('оплат'), expLive('salesWeek', 'sales_week', t('продаж в неделю'))),
       nrow(t('Конверсия в продажу'), t('оплат от проведённых, %'), expLive('conv', 'conv', t('конверсия в продажу')))]] as [string, string, string[]]] : []),
-    ...(showPay ? [['pay', t('Оплата хантера, тенге'), [
+    ['pay', t('Оплата хантера, тенге'), [
       nrow(t('Оклад за месяц'), t('полный — при норме разговора за все будни месяца; у нового 0, пока не впишут'),
         money2('base', t('оклад за месяц'))),
       nrow(t('За каждого, кто пришёл'), t('на консультацию по записи хантера'),
         money2('per', t('за каждого, кто пришёл'))),
-      nrow(t('Сетка бонуса за неделю'), t('сетки — под таблицей; новому выбирают вручную'), hunterOnly(gsel))]] as [string, string, string[]]] : []),
+      nrow(t('Сетка бонуса за неделю'), t('сетки — под таблицей; новому выбирают вручную'), hunterOnly(gsel))]],
   ]
   const nrows: string[] = []
   for (const [gid, title, rows] of groups) {
@@ -1278,17 +1328,11 @@ function norms(c: Ctx): string {
   const head = cols.map(cl => `<th>${esc(cl.label)}<small>${cl.h ? (cl.exp ? t('хантер и эксперт') : t('хантер')) : t('эксперт')}</small></th>`).join('')
   const table = `<div class="nwrap"><table class="norms"><thead><tr><th class="nl"></th>${head}</tr></thead><tbody>${nrows.join('')}</tbody></table></div>`
   const gridLead = `<p>${t('Сколько записанных хантером пришли на консультацию за неделю, с понедельника по субботу, и бонус за эту неделю. Неделя на стыке месяцев делится по границе месяца: каждый месяц считает только свои дни. Засчитывается одна ступень — самая высокая из взятых. Какая сетка у хантера, выбирается в строке «Сетка бонуса за неделю» выше.')}</p>`
-  const gridH = !ro
-    ? `<div id="grids"><h3>${t('Сетки бонуса за неделю')}</h3>${gridLead}`
+  const gridH = `<div id="grids"><h3>${t('Сетки бонуса за неделю')}</h3>${gridLead}`
       + `<div class="grids">${grids.map(g => gridCard(g, grids, cols)).join('')}</div>`
       + `<button type="button" class="btn sm" id="grid-new">${t('+ Новая сетка')}</button></div>`
-    : showPay && grids.length
-      ? `<div id="grids"><h3>${t('Ваша сетка бонуса за неделю')}</h3>${gridLead}<div class="grids">${grids.map(gridCardRo).join('')}</div></div>`
-      : ''
-  return `<section id="normy"><h2>${t('Нормы и условия оплаты')}</h2>${ro ? '' : vis}`
-    + (ro
-      ? `<p class="lead">${t('Нормы задаёт руководитель, здесь они только для просмотра. По ним окрашиваются клетки страницы и считается заработок. Пустое поле — норма не задана: по ней ничего не окрашивается и не начисляется. Ставки оплаты видны только в вашем столбце. Группу строк можно свернуть щелчком по её названию.')}</p>`
-      : `<p class="lead">${t('Все планы и ставки задаются здесь, по каждому человеку. По ним окрашиваются клетки страницы и считается заработок. Пустое поле — норма не задана: по ней ничего не окрашивается и не начисляется. Группу строк можно свернуть щелчком по её названию.')}</p>`)
+  return `<section id="normy"><h2>${t('Нормы и условия оплаты')}</h2>${vis}`
+    + `<p class="lead">${t('Все планы и ставки задаются здесь, по каждому человеку. По ним окрашиваются клетки страницы и считается заработок. Пустое поле — норма не задана: по ней ничего не окрашивается и не начисляется. Группу строк можно свернуть щелчком по её названию.')}</p>`
     + `<p class="lead"><b>${t('Нормы задаются на месяц.')}</b> ${t('Поменяли посреди месяца — новая норма действует на весь этот месяц: клетки, недели и оклад пересчитываются. Прошлые месяцы остаются по своим нормам. Следующий месяц начинается с норм последнего, пока их не поменяют.')}</p>`
     + table + gridH + rosterBlock(c) + expertsBlock(c) + '</section>'
 }

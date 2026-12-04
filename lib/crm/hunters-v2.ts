@@ -356,7 +356,8 @@ export async function withAccess(report: HunterReport, userId: string): Promise<
     .map(e => [e, { booked: {}, held: {}, prepay: {}, done: {}, zapBooked: {}, sales: {}, salesPrev: 0 } as HvExpert]))
   return {
     ...report,
-    hunters: report.hunters.map(h => (h.name === me ? h : { ...h, pay: zeroPay })),
+    hunters: report.hunters.map(h => (h.name === me ? h : { ...h, share: 1, pay: zeroPay })),
+    roster: report.roster.map(h => (h.name === me ? h : { ...h, share: 1 })),
     experts: exp ? report.experts : [],
     settings: {},
     v2: report.v2 ? { ...report.v2, sheetPay: {}, ...(exp ? { experts, more: {} } : { experts: marks, more: {}, bookedTo: {} }) } : undefined,

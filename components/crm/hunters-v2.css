@@ -331,11 +331,8 @@
 .hv2 .note-in:focus{outline:none;border-color:var(--accent)}
 .hv2 .note-tx{max-width:900px;white-space:pre-wrap;font-size:13.5px;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:10px 12px}
 .hv2 .note-tx.empty{margin-top:0;border-style:dashed;color:var(--text2)}
-.hv2 .nro{display:inline-block;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap;padding:5px 0}
-.hv2 .nro.ph{color:var(--text2)}
 .hv2 .ni:disabled{opacity:.55;cursor:not-allowed}
 .hv2 .btn:disabled{opacity:.5;cursor:default}
-.hv2 .gridc.ro .gname-t{font-size:14px;font-weight:600;margin-bottom:6px}
 .hv2 #eksperty,.hv2 #sostav{margin-top:28px}
 .hv2 #eksperty h3,.hv2 #sostav h3{margin:0;font-size:14px}
 .hv2 #eksperty>p,.hv2 #sostav>p{margin:4px 0 10px;color:var(--text2);font-size:12.5px;max-width:820px}
@@ -367,3 +364,32 @@
 @keyframes hv2-spin{to{transform:rotate(360deg)}}
 .hv2 .hv2-msg{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:30;max-width:min(560px,calc(100vw - 32px));background:var(--surface);color:var(--text);border:1px solid var(--red);border-radius:12px;padding:10px 14px;font-size:13px;box-shadow:0 8px 24px color-mix(in srgb,var(--text) 16%,transparent)}
 .hv2 .hv2-msg[hidden]{display:none}
+/* нормы и оплата глазами сотрудника: один человек, карточками */
+.hv2 .mn{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:12px;margin-top:12px}
+.hv2 .mn .card{padding:18px 20px}
+.hv2 .mn h3{margin:0;font-size:15px;font-weight:600}
+.hv2 .mn-big{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:14px 0 16px}
+.hv2 .mn-big b{display:block;font-size:32px;line-height:1.1;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.hv2 .mn-big span{display:block;font-size:13px;color:var(--text2);margin-top:3px;white-space:nowrap}
+.hv2 .mn dl{margin:0;border-top:1px solid var(--border)}
+.hv2 .mn dl div{display:flex;justify-content:space-between;gap:12px;padding:8px 0;font-size:13.5px;border-bottom:1px solid var(--border)}
+.hv2 .mn dl div:last-child{border-bottom:0;padding-bottom:0}
+.hv2 .mn dt{color:var(--text2)}
+.hv2 .mn dd{margin:0;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
+.hv2 .mn-bar{height:8px;border-radius:4px;background:var(--surface2);margin:0 0 16px;overflow:hidden}
+.hv2 .mn-bar i{display:block;height:100%;border-radius:4px;background:var(--accent)}
+.hv2 .mn .card.mn-pay{grid-column:1/-1}
+.hv2 .mn-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.7fr);margin-top:14px}
+.hv2 .mn-cols>div{padding:0 24px;border-left:1px solid var(--border)}
+.hv2 .mn-cols>div:first-child{padding-left:0;border-left:0}
+.hv2 .mn-cols>div:last-child{padding-right:0}
+.hv2 .mn h3+.mn-n,.hv2 .mn-k+.mn-n{margin-top:6px}
+.hv2 .mn-k{font-size:13px;color:var(--text2)}
+.hv2 .mn-s{font-size:26px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap;margin:2px 0 8px}
+.hv2 .mn-n{font-size:13px;line-height:1.45;color:var(--text2);margin:0}
+.hv2 .lad{display:flex;align-items:flex-end;gap:6px;margin:8px 0 10px}
+.hv2 .lad>div{flex:1;min-width:0;text-align:center}
+.hv2 .lad b{display:block;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;margin-bottom:4px}
+.hv2 .lad i{display:block;border-radius:8px 8px 3px 3px;background:var(--accent)}
+.hv2 .lad span{display:block;font-size:12.5px;color:var(--text2);margin-top:5px;font-variant-numeric:tabular-nums}
+@media (max-width:820px){.hv2 .mn{grid-template-columns:1fr}.hv2 .mn-cols{grid-template-columns:1fr;gap:18px}.hv2 .mn-cols>div{padding:0;border-left:0}}
