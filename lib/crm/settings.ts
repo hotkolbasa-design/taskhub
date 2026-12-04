@@ -145,14 +145,14 @@ export async function saveMonthPlan(monthKey: string, plan: MonthPlan): Promise<
 
 // Нормы, условия оплаты, сетки бонуса, даты работы, связи с аккаунтами и список «кто видит» —
 // раздел «Хантеры» v2 (K10:L10). Имена людей — только здесь, не в коде
-export const EMPTY_HV_CONFIG: HvConfig = { months: {}, dates: {}, links: {}, viewers: null }
+export const EMPTY_HV_CONFIG: HvConfig = { months: {}, dates: {}, links: {}, viewers: null, experts: {} }
 
 export async function getHunterConfig(): Promise<HvConfig> {
   try {
     const values = await sheetValues(SHEET, 'K10:L10')
     if (values[0]?.[0] === 'hunterConfig' && values[0]?.[1]) {
       const raw = JSON.parse(String(values[0][1])) as Partial<HvConfig>
-      return { months: raw.months ?? {}, dates: raw.dates ?? {}, links: raw.links ?? {}, viewers: raw.viewers ?? null }
+      return { months: raw.months ?? {}, dates: raw.dates ?? {}, links: raw.links ?? {}, viewers: raw.viewers ?? null, experts: raw.experts ?? {} }
     }
   } catch {}
   return structuredClone(EMPTY_HV_CONFIG)

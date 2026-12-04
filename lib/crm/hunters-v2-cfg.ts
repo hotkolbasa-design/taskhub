@@ -1,11 +1,17 @@
 // Нормы и условия оплаты раздела «Хантеры» (v2) по месяцам. Поле, заданное в месяце, действует на весь
 // этот месяц и на следующие, пока его не поменяют; прошлые месяцы при этом не пересчитываются.
-import type { HunterNorm, HvConfig, HvGrid, HvPersonCfg } from './types'
+import type { HunterNorm, HvConfig, HvExpert, HvExtras, HvGrid, HvPersonCfg } from './types'
 
 /** Нормы, когда для человека ничего не задано: так считает отдел (лист месяца звонков задаёт свои). */
 export const HV_DEFAULT: HvPersonCfg = {
   dials: 300, talkMin: 60, hours: 8, perHour: 30, dayStart: 9 * 60, dayEnd: 18 * 60,
   book: 25, bookUnit: 'week', heldPct: 75,
+}
+
+/** Эксперты месяца: из листа собеседований и те, кого добавили в разделе. */
+export function expertsOf(v2: HvExtras | undefined, cfg: HvConfig | undefined, monthKey: string): Record<string, HvExpert> {
+  const added = Object.entries(v2?.more ?? {}).filter(([name]) => (cfg?.experts?.[name] ?? '9') <= monthKey)
+  return { ...v2?.experts, ...Object.fromEntries(added) }
 }
 
 const FIELDS: (keyof HvPersonCfg)[] = [

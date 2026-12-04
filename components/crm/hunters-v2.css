@@ -261,7 +261,7 @@
 .hv2 .wk th.rl small{display:block;font-weight:400;color:var(--text2);font-size:12px}
 .hv2 .wk td.c{text-align:center;border-radius:6px;padding:4px 6px;height:54px;background:var(--surface2);line-height:1.25}
 .hv2 .wk tr.r1 td.c b{font-size:15px;font-weight:600}
-.hv2 .wk td.c .of{color:var(--text2);margin-left:3px;font-size:12px}
+.hv2 .heat.exp td.c .of,.hv2 .wk td.c .of{color:var(--text2);margin-left:3px;font-size:12px}
 .hv2 .wk td.c .pc{display:flex;justify-content:center;margin-top:2px;font-size:12px}
 .hv2 .wk td.c small{display:block;font-size:12px;color:var(--text2)}
 .hv2 .wk b.big{display:inline-flex;align-items:center;gap:5px;font-size:19px;font-weight:700}
@@ -298,6 +298,7 @@
 .hv2 .t-n{font-size:12px;color:var(--text2);margin-top:6px}
 .hv2 .sub3{font-size:14.5px;font-weight:600;margin:22px 0 0}
 .hv2 .heat.exp td.c{font-size:13.5px}
+.hv2 .heat.exp td.c b{display:inline}
 .hv2 .heat.exp td.c.plain{background:var(--bg)}
 .hv2 .heat.exp th.grp{color:var(--text);font-size:12.5px;font-weight:600;padding-bottom:5px}
 .hv2 .edit{margin-left:10px;font-weight:500;font-size:12px;color:var(--accent);text-decoration:none;cursor:pointer}
@@ -335,9 +336,9 @@
 .hv2 .ni:disabled{opacity:.55;cursor:not-allowed}
 .hv2 .btn:disabled{opacity:.5;cursor:default}
 .hv2 .gridc.ro .gname-t{font-size:14px;font-weight:600;margin-bottom:6px}
-.hv2 #sostav{margin-top:28px}
-.hv2 #sostav h3{margin:0;font-size:14px}
-.hv2 #sostav>p{margin:4px 0 10px;color:var(--text2);font-size:12.5px;max-width:820px}
+.hv2 #eksperty,.hv2 #sostav{margin-top:28px}
+.hv2 #eksperty h3,.hv2 #sostav h3{margin:0;font-size:14px}
+.hv2 #eksperty>p,.hv2 #sostav>p{margin:4px 0 10px;color:var(--text2);font-size:12.5px;max-width:820px}
 .hv2 .rwrap{overflow-x:auto;max-width:640px}
 .hv2 .rost{border-collapse:collapse;background:var(--surface);border:1px solid var(--border);border-radius:12px;width:100%;font-size:13px}
 .hv2 .rost th{font-size:12px;font-weight:500;color:var(--text2);text-align:left;padding:8px 10px;border-bottom:1px solid var(--border)}
@@ -355,7 +356,8 @@
 .hv2 .cand-r{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;padding:6px 0;border-top:1px solid var(--border);font-size:13px}
 .hv2 .cand-n{font-weight:500}
 .hv2 .cand-s{color:var(--text2);font-size:12.5px;font-variant-numeric:tabular-nums}
-.hv2 .cand-r .r-add{margin-left:auto}
+.hv2 .cand-r .r-add,.hv2 .cand-r .x-add{margin-left:auto}
+.hv2 .steps{list-style:decimal;margin:6px 0 10px;padding-left:20px;font-size:13px;line-height:1.5}
 .hv2 .ni.saving,.hv2 .gname.saving,.hv2 .note-in.saving,.hv2 .dd.saving,.hv2 .pk.saving{border-color:var(--accent);border-style:dashed}
 .hv2 .segc button.saving{box-shadow:inset 0 -2px 0 var(--accent)}
 .hv2 .ni.saved,.hv2 .gname.saved,.hv2 .note-in.saved,.hv2 .dd.saved,.hv2 .pk.saved{border-color:var(--green);transition:border-color .4s}

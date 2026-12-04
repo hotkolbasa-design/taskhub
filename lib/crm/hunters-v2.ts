@@ -10,8 +10,9 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { canAccessCrm } from '@/lib/utils/crm-access'
 import { isDemo } from '@/lib/demo/mode'
 import { bitrix } from './students'
+import { expertsOf } from './hunters-v2-cfg'
 import type {
-  HunterReport, HvAccess, HvAccount, HvConfig, HvDayMap, HvExtras, HvLink, HvPersonCfg, HvSheetPay, HvGrid,
+  HunterReport, HvAccess, HvAccount, HvConfig, HvDayMap, HvExpert, HvExtras, HvLink, HvPersonCfg, HvSheetPay, HvGrid,
 } from './types'
 
 type Row = (string | number | boolean)[]
@@ -107,7 +108,7 @@ const bitrixExperts = unstable_cache(async (): Promise<Record<string, string>> =
   const out: Record<string, string> = {}
   for (const i of body.result?.[EXPERT_FIELD]?.items ?? []) if (i.VALUE) out[String(i.ID)] = shortName(i.VALUE)
   return out
-}, ['crm-hv2-experts'], { revalidate: 86400, tags: ['crm'] })
+}, ['crm-hv2-experts'], { revalidate: 300, tags: ['crm'] })
 
 export async function readHunterExtras(monthKey: string, roster: string[]): Promise<HvExtras> {
   const label = monthLabel(monthKey)
@@ -147,14 +148,16 @@ export async function readHunterExtras(monthKey: string, roster: string[]): Prom
     const [kind, who] = key.split('|')
     if (kind === 'exp' && who !== 'Все') expNames.add(who)
   }
-  for (const name of expNames) {
-    experts[name] = {
-      booked: sob.get(`exp|${name}|Назначено`) ?? {},
-      held: sob.get(`exp|${name}|Проведено`) ?? {},
-      prepay: sob.get(`exp|${name}|Предоплаты`) ?? {},
-      done: {}, zapBooked: {}, sales: {}, salesPrev: 0,
-    }
-  }
+  const blank = (name: string): HvExpert => ({
+    booked: sob.get(`exp|${name}|Назначено`) ?? {},
+    held: sob.get(`exp|${name}|Проведено`) ?? {},
+    prepay: sob.get(`exp|${name}|Предоплаты`) ?? {},
+    done: {}, zapBooked: {}, sales: {}, salesPrev: 0,
+  })
+  for (const name of expNames) experts[name] = blank(name)
+  // новый эксперт: пункт в Битриксе уже есть, а лист месяца собран до него
+  const more: Record<string, HvExpert> = {}
+  for (const name of Object.values(bxExperts)) if (!expNames.has(name)) more[name] = blank(name)
 
   // «⚙ Записи»: дата консультации, значок (✅ пришёл, 💵 предоплата, 🔄 перенос), эксперт, хантер
   const bookedTo: HvExtras['bookedTo'] = {}
@@ -171,7 +174,7 @@ export async function readHunterExtras(monthKey: string, roster: string[]): Prom
       const to = (bookedTo[hunter] ??= {})
       to[expert] = (to[expert] ?? 0) + 1
     }
-    const e = experts[expert]
+    const e = experts[expert] ?? more[expert]
     if (!e) continue
     if (icon === '✅' || icon === '💵') add(e.done, iso, 1)
     if (icon !== '🔄') add(e.zapBooked, iso, 1)
@@ -182,11 +185,22 @@ export async function readHunterExtras(monthKey: string, roster: string[]): Prom
   for (const r of pay) {
     const day = str(r[1])
     if (!day.startsWith(prefix)) continue
-    const e = experts[str(r[3])]
+    const e = experts[str(r[3])] ?? more[str(r[3])]
     if (!e) continue
     const n = num(r[7]) || 1
     add(e.sales, `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}`, n)
     if (str(r[6]).slice(0, 6) < prefix) e.salesPrev += n
+  }
+
+  // записи эксперта, которого в листе нет, таблица кладёт в блок первого эксперта: там их быть не должно
+  const host = experts[[...sob.keys()].map(k => k.split('|')).find(([k, who]) => k === 'exp' && who !== 'Все')?.[1] ?? '']
+  const minus = (m: HvDayMap, x: HvDayMap) => Object.fromEntries(Object.entries(m).map(([d, n]) => [d, Math.max(0, n - (x[d] ?? 0))]))
+  for (const e of Object.values(more)) {
+    e.booked = e.zapBooked
+    e.held = e.done
+    if (!host) continue
+    host.booked = minus(host.booked, e.zapBooked)
+    host.held = minus(host.held, e.done)
   }
 
   const hunters: HvExtras['hunters'] = {}
@@ -225,7 +239,7 @@ export async function readHunterExtras(monthKey: string, roster: string[]): Prom
     }
   }
 
-  return { weeks, hunters, experts, bookedTo, sheetPay: parseSheetPay(callsMonth, new Set(roster)) }
+  return { weeks, hunters, experts, more, bookedTo, sheetPay: parseSheetPay(callsMonth, new Set(roster)) }
 }
 
 // ── Аккаунты, связи и права ─────────────────────────────────────────────────────────────
@@ -291,11 +305,13 @@ function resolveLinks(people: string[], profiles: Profile[], cfg: HvConfig): Rec
 }
 
 const MONEY: (keyof HvPersonCfg)[] = ['base', 'per', 'grid']
+const CONSULT: (keyof HvPersonCfg)[] = ['expBook', 'conduct', 'salesWeek', 'conv']
 
 /**
  * Настройки и права поверх отчёта. Руководителям (список «кто видит», по умолчанию — админы) —
  * всё. Остальным — нормы всех (по ним окрашены клетки), но деньги только свои: оклад, ставка
  * и сетка других людей, связи, список аккаунтов и лист оплаты отдела из ответа убираются.
+ * Консультации экспертов видят руководители и сами эксперты; у остальных хантеров их в ответе нет.
  */
 export async function withAccess(report: HunterReport, userId: string): Promise<HunterReport> {
   const cfg = await getHunterConfig()
@@ -304,11 +320,13 @@ export async function withAccess(report: HunterReport, userId: string): Promise<
   const isAdmin = meProfile?.role === 'admin' || (isDemo() && !profiles.length)
   const mgr = cfg.viewers ? cfg.viewers.includes(userId) || (isDemo() && isAdmin) : isAdmin
 
-  const people = [...report.roster.map(h => h.name), ...Object.keys(report.v2?.experts ?? {})
+  const experts = expertsOf(report.v2, cfg, report.monthKey)
+  const people = [...report.roster.map(h => h.name), ...Object.keys(experts)
     .filter(e => !report.roster.some(h => shortName(h.name) === e))]
   const links = resolveLinks(people, profiles, cfg)
   const me = Object.entries(links).find(([, l]) => l.account === userId)?.[0] ?? null
-  const access: HvAccess = { mgr, me, self: userId }
+  const exp = mgr || (!!me && (me in experts || shortName(me) in experts))
+  const access: HvAccess = { mgr, me, self: userId, exp }
 
   if (mgr) {
     return { ...report, cfg, links, accounts: profiles.map(accountOf), access }
@@ -320,9 +338,10 @@ export async function withAccess(report: HunterReport, userId: string): Promise<
   for (const [mk, m] of Object.entries(cfg.months)) {
     const ppl: Record<string, HvPersonCfg> = {}
     for (const [name, p] of Object.entries(m.people ?? {})) {
+      if (!exp && name in experts && !report.roster.some(h => h.name === name)) continue
       if (name === me) { ppl[name] = p; if (p.grid) myGrids.add(p.grid); continue }
       const copy = { ...p }
-      for (const k of MONEY) delete copy[k]
+      for (const k of exp ? MONEY : [...MONEY, ...CONSULT]) delete copy[k]
       ppl[name] = copy
     }
     months[mk] = { people: ppl, grids: m.grids }
@@ -332,12 +351,16 @@ export async function withAccess(report: HunterReport, userId: string): Promise<
   }
   const zeroPay = { base: 0, baseFull: 0, baseShare: 0, talkFact: 0, talkNorm: 0, normDays: 0, normDaysSum: 0,
     dials: 0, dialsSum: 0, booked: 0, bookedSum: 0, held: 0, heldSum: 0, prepay: 0, prepaySum: 0, adjust: 0, total: 0 }
+  // метка «хантер и эксперт» держится на именах — их и оставляем, без цифр и без экспертов, которые не звонят
+  const marks = Object.fromEntries(Object.keys(experts).filter(e => report.roster.some(h => shortName(h.name) === e))
+    .map(e => [e, { booked: {}, held: {}, prepay: {}, done: {}, zapBooked: {}, sales: {}, salesPrev: 0 } as HvExpert]))
   return {
     ...report,
     hunters: report.hunters.map(h => (h.name === me ? h : { ...h, pay: zeroPay })),
+    experts: exp ? report.experts : [],
     settings: {},
-    v2: report.v2 ? { ...report.v2, sheetPay: {} } : undefined,
-    cfg: { months, dates: cfg.dates, links: {}, viewers: null },
+    v2: report.v2 ? { ...report.v2, sheetPay: {}, ...(exp ? { experts, more: {} } : { experts: marks, more: {}, bookedTo: {} }) } : undefined,
+    cfg: { months, dates: cfg.dates, links: {}, viewers: null, experts: {} },
     access,
   }
 }
@@ -357,6 +380,7 @@ export type HvPatch = {
   dates?: Record<string, { start?: string | null; end?: string | null }>
   links?: Record<string, string | null>      // null — вернуть автоподбор
   viewers?: string[]
+  experts?: Record<string, string | null>    // имя → месяц, с которого показывать; null — убрать
 }
 
 /** Правка настроек: читается свежая копия, меняются только присланные поля. */
@@ -379,6 +403,11 @@ export async function patchHunterConfig(patch: HvPatch): Promise<HvConfig> {
     }
   }
   if (patch.viewers) cfg.viewers = patch.viewers
+  if (patch.experts) {
+    for (const [name, from] of Object.entries(patch.experts)) {
+      if (from === null) delete cfg.experts[name]; else cfg.experts[name] = from
+    }
+  }
   await saveHunterConfig(cfg)
   return cfg
 }

@@ -1,8 +1,8 @@
 // Раздел CRM → «Хантеры», вид v2: страница одной HTML-строкой по утверждённому макету. Функция чистая —
 // без DOM и сети: те же данные дают ту же разметку, поэтому после каждой правки страницу можно перерисовать
 // целиком, а поведение (components/crm/hunters-v2-behaviour.ts) навесить заново.
-import type { HunterCard, HunterReport, HvGrid, HvLink, HvPersonCfg } from './types'
-import { HV_DEFAULT, normFallback, resolveGrids, resolvePerson, worksInMonth } from './hunters-v2-cfg'
+import type { HunterCard, HunterReport, HvExpert, HvGrid, HvLink, HvPersonCfg } from './types'
+import { HV_DEFAULT, expertsOf, normFallback, resolveGrids, resolvePerson, worksInMonth } from './hunters-v2-cfg'
 import { LOCALE, numericDate, plural, t } from '@/lib/i18n'
 
 // ── форматирование ────────────────────────────────────────────────────────────────
@@ -260,6 +260,8 @@ type Ctx = {
   fails: Record<string, string>
   mk: string; mon: string
   mgr: boolean
+  exp: boolean                          // видит консультации экспертов
+  experts: Record<string, HvExpert>
   hunters: Person[]
   weeks: { from: string; to: string }[]
 }
@@ -355,10 +357,12 @@ function buildCtx(r: HunterReport, today: string): Ctx {
     fails: Object.fromEntries(Object.entries(r.exceptDays ?? {}).filter(([d]) => d >= first && d <= last)),
     mk, mon: t(MONTHS[m - 1] ?? ''),
     mgr: !!r.access?.mgr,
+    exp: !!r.access?.exp,
+    experts: expertsOf(r.v2, r.cfg, mk),
     hunters: [],
     weeks: r.v2?.weeks ?? [],
   }
-  const experts = Object.keys(r.v2?.experts ?? {})
+  const experts = Object.keys(c.experts)
   for (const { name } of r.roster ?? []) {
     if (!worksInMonth(r.cfg, name, first, last)) continue
     const card = (r.hunters ?? []).find(h => h.name === name)
@@ -433,8 +437,10 @@ function card(c: Ctx, h: Person): string {
   else if (p.daily) pnote = t('план {n} в будний день × {days}', { n: num1(p.bookDay!), days: nbsp(s.bookNdays, 'день', 'дня', 'дней') })
   else {
     pnote = t('план {n} в неделю', { n: num1(p.bookWeek!) })
-    if (wl.some(w => w.start && w.plan)) pnote += t(', первая неделя — по дням с выхода')
-    else if (wl.some(w => w.partial && w.plan)) pnote += t(', на стыке месяцев — по дням')
+    // неполная неделя — на стыке месяцев или с первого рабочего дня: план по её будням, числом
+    for (const w of wl) {
+      if (w.plan && w.ndays < 5) pnote += t(', за {week} — {plan} ({days} из 5)', { week: w.label, plan: fmt(w.plan), days: nbsp(w.ndays, 'будний день', 'будних дня', 'будних дней') })
+    }
   }
   if (s.bookNext) pnote += t('; записей на следующие недели: {n}', { n: fmt(s.bookNext) })
   const bf = s.bookFact
@@ -762,13 +768,15 @@ const bookKey = (p: Plan) => (p.daily ? 'book_day' : 'book_week')
 
 function expertBlock(c: Ctx): string {
   const own = c.hunters.find(h => h.expKey)
-  const X = c.r.v2?.experts
-  if (!own || !X) return ''
+  const X = c.experts
+  if (!c.exp || !own) return ''
   const ownX = own.expKey!
   const EXP = [ownX, ...Object.keys(X).filter(x => x !== ownX)]
   const other = EXP.slice(1)
-  const pk = (x: string) => (x === ownX ? own.name : x)
-  const xplans = new Map(EXP.map(x => [x, x === ownX ? own.p : planOf(resolvePerson(c.r.cfg, c.mk, x, {}))]))
+  // хантеров-экспертов бывает несколько: у каждого свои записи и нормы по ФИО
+  const hun = new Map(EXP.map(x => [x, c.hunters.find(h => h.expKey === x)]))
+  const pk = (x: string) => hun.get(x)?.name ?? x
+  const xplans = new Map(EXP.map(x => [x, hun.get(x)?.p ?? planOf(resolvePerson(c.r.cfg, c.mk, x, {}))]))
   const xp = (x: string) => xplans.get(x)!
   const { s, p } = own
   const allDays = c.r.days ?? []
@@ -858,7 +866,17 @@ function expertBlock(c: Ctx): string {
     + (pc != null ? `<div class="t-p">${mark(pc, pc, false, st)}<span>${esc(cc)}</span></div>` : `<div class="t-p">${esc(cc)}</div>`)
     + `<div class="t-n">${esc(n)}</div></div>`).join('')
 
+  // клетка «факт / план»: план — норма на день × будни недели; «Проведено» — по нижней границе
+  const dayGoal = (key: string, val: number | null) => (key === 'sales_week' || key === 'book_week' ? (val || 0) / 5 : val || 0)
+  const planCell = (x: string, v: number, key: string, val: number | null, n: number, left: number, o: { live?: boolean; small?: string; cls?: string }) => {
+    const goal = dayGoal(key, val) * n
+    const st = pace(v, goal, dayGoal(key, val) * left)[0]
+    const live = o.live && n ? ` data-x="${esc(pk(x))}" data-k="${key}" data-v="${v}" data-n="${n}"` : ''
+    return `<td class="c ${st === 'na' ? 'plain' : st}${o.cls ?? ''}"${live}><b>${fmt(v)}</b>`
+      + `<span class="of">${goal ? `/ ${fmt(goal)}` : ''}</span>${o.small ? `<small>${o.small}</small>` : ''}</td>`
+  }
   const tot = new Map(EXP.map(x => [x, { b: 0, h: 0 }]))
+  let allN = 0, allLeft = 0   // будни начавшихся недель: по ним план строки «Итого»
   const rows = s.weeks.map((w, i) => {
     const wd = wdays(i)
     const run = !w.done && !w.soon
@@ -866,25 +884,21 @@ function expertBlock(c: Ctx): string {
     const nwd = full.length
     const gone = full.filter(d => d <= c.today).length   // у идущей недели проведённое делится на дни по сегодня
     const left = full.filter(d => d >= c.today).length
+    if (!w.soon) { allN += nwd; allLeft += left }
     const tds: string[] = []
     for (const x of EXP) {
       if (tds.length) tds.push('<td class="gs"></td>')
-      const isOwn = x === ownX
-      const gb = isOwn ? w.fact : sumDays(X[x]?.booked, wd)
+      const me = hun.get(x)
+      const gb = me ? me.s.weeks[i]?.fact ?? 0 : sumDays(X[x]?.booked, wd)
       const gh = sumDays(X[x]?.held, wd)
       const swk = salesWeek(x, i)
       const tt = tot.get(x)!
-      tt.b += gb; tt.h += gh
+      if (!w.soon) { tt.b += gb; tt.h += gh }
       const q = xp(x)
-      const cell = (v: number, key: string, val: number | null, per = nwd) => {
-        if (w.soon) return `<td class="c now">${v ? `<b>${fmt(v)}</b>` : ''}</td>`
-        const k = key === 'sales_week' || key === 'book_week' ? (val || 0) / 5 : val || 0
-        const st = pace(v, k * nwd, run ? k * left : 0)[0]
-        const live = w.done && nwd ? ` data-x="${esc(pk(x))}" data-k="${key}" data-v="${v}" data-n="${nwd}"` : ''
-        const sm = per ? `<small>${t('{n} в день', { n: fmt(v / per) })}</small>` : ''
-        return `<td class="c ${st === 'na' ? 'plain' : st}"${live}><b>${fmt(v)}</b>${sm}</td>`
-      }
-      tds.push(isOwn ? cell(gb, bookKey(q), q.book) : cell(gb, 'book_day', q.expBook))
+      const cell = (v: number, key: string, val: number | null, per = nwd) => (w.soon
+        ? `<td class="c now">${v ? `<b>${fmt(v)}</b>` : ''}</td>`
+        : planCell(x, v, key, val, nwd, run ? left : 0, { live: w.done, small: per ? t('{n} в день', { n: fmt(v / per) }) : '' }))
+      tds.push(me ? cell(gb, bookKey(q), q.book) : cell(gb, 'book_day', q.expBook))
       tds.push(cell(gh, 'conduct_day', q.conduct?.[0] ?? null, run ? gone : nwd))
       tds.push(cell(swk, 'sales_week', q.salesWeek, 0))
       if (w.soon) { tds.push('<td class="c now conv"></td>'); continue }
@@ -898,14 +912,16 @@ function expertBlock(c: Ctx): string {
     if (ttd.length) ttd.push('<td class="gs"></td>')
     const tt = tot.get(x)!
     const st = salesTotal(x)
-    ttd.push(`<td class="c plain tot"><b>${fmt(tt.b)}</b></td>`, `<td class="c plain tot"><b>${fmt(tt.h)}</b></td>`,
-      `<td class="c plain tot"><b>${fmt(st)}</b></td>`,
+    const q = xp(x)
+    const all = (v: number, key: string, val: number | null) => planCell(x, v, key, val, allN, allLeft, { live: !allLeft, cls: ' tot' })
+    ttd.push(hun.get(x) ? all(tt.b, bookKey(q), q.book) : all(tt.b, 'book_day', q.expBook),
+      all(tt.h, 'conduct_day', q.conduct?.[0] ?? null), all(st, 'sales_week', q.salesWeek),
       convTd(x, st, tt.h, settled, t('{who}, за месяц: {n} на {h} проведённых', { who: x, n: nbsp(st, 'оплата', 'оплаты', 'оплат'), h: fmt(tt.h) }), ' tot'))
   }
-  rows.push(`<tr class="totrow"><th class="who">${t('За месяц')}</th>${ttd.join('')}</tr>`)
+  rows.push(`<tr class="totrow"><th class="who">${t('Итого')}<small>${bper}</small></th>${ttd.join('')}</tr>`)
 
   const edit = c.mgr ? `<a class="edit mgr" href="#normy">${t('✎ изменить план')}</a>` : ''
-  const grp = EXP.map(x => `<th colspan="4" class="grp">${esc(x)}${x === ownX ? t(' — хантер и эксперт') : t(' — эксперт')}${edit}</th>`)
+  const grp = EXP.map(x => `<th colspan="4" class="grp">${esc(x)}${hun.get(x) ? t(' — хантер и эксперт') : t(' — эксперт')}${edit}</th>`)
     .join('<th class="gs" rowspan="2"></th>')
   const sub = EXP.map(x => {
     const q = xp(x)
@@ -913,7 +929,7 @@ function expertBlock(c: Ctx): string {
     const ph = (key: string, val: string | null, unit: string, word: 'план' | 'норма' = 'план') =>
       `<small>${t(word)} <span data-plan="${k}:${key}">${val ?? (word === 'норма' ? t('не задана') : t('не задан'))}</span>`
       + `<span class="pu"${val ? '' : ' hidden'}>${unit === '%' ? '' : ' '}${unit}</span></small>`
-    const isOwn = x === ownX
+    const isOwn = !!hun.get(x)
     const bookPh = isOwn
       ? ph(bookKey(q), q.book ? num1(q.book) : null, q.daily ? t('в день') : t('в неделю'))
       : ph('book_day', q.expBook ? num1(q.expBook) : null, t('в день'))
@@ -929,7 +945,8 @@ function expertBlock(c: Ctx): string {
   })
   return `<section><h2>${esc(own.short)}${t(' — хантер и эксперт')}</h2><p class="lead">${lead}</p>`
     + `<div class="tiles">${tl}</div>`
-    + `<h3 class="sub3">${t('Консультации по неделям')} — ${esc(andList([ownX, ...other]))}</h3>`
+    + `<h3 class="sub3">${t('Консультации по неделям')} — ${esc(andList([ownX, ...other]))}`
+    + `${c.mgr ? `<a class="edit mgr" href="#eksperty">${t('+ Добавить эксперта')}</a>` : ''}</h3>`
     + `<div class="scroll"><table class="heat exp" style="--n:${4 * EXP.length}"><colgroup><col class="cw">`
     + EXP.map(() => '<col><col><col><col>').join('<col class="gs">') + '</colgroup>'
     + `<thead><tr><th rowspan="2" class="who">${t('Неделя')}</th>${grp}</tr><tr>${sub}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`
@@ -954,7 +971,7 @@ type Col = {
 }
 
 function columns(c: Ctx): Col[] {
-  const X = Object.keys(c.r.v2?.experts ?? {})
+  const X = Object.keys(c.experts)
   const cols: Col[] = c.hunters.map(h => {
     const cfg = resolvePerson(c.r.cfg, c.mk, h.name, normFallback(h.card?.norm))
     return { key: h.name, label: h.short, cfg, p: h.p, h, exp: !!h.expKey }
@@ -1059,6 +1076,7 @@ function rosterBlock(c: Ctx): string {
   const roster = c.r.roster ?? []
   const head = `<div id="sostav"><h3>${t('Состав хантеров')}</h3>`
     + `<p>${t('Список задаёт, с кого спрашивают нормы и кому считают зарплату. Доля ставки нужна тем, кто занят не только звонками: по ней делится месячный план записей. Хранится список в таблице маркетинга, в коде имён нет.')}</p>`
+    + (c.mgr ? `<p>${t('Новый хантер появится здесь сам, под таблицей, — после первых звонков или записей. Нажмите «Добавить», затем выше заполните его столбец: нормы, первый рабочий день, оклад, ставку и сетку.')}</p>` : '')
   if (!c.mgr) {
     const rows = roster.map(h => `<tr><td>${esc(h.name)}</td><td>${esc(String(h.share).replace('.', DEC))}</td></tr>`).join('')
     return head + `<div class="rwrap"><table class="rost"><thead><tr><th>${t('Хантер')}</th><th>${t('Доля ставки')}</th></tr></thead>`
@@ -1089,6 +1107,35 @@ function rosterBlock(c: Ctx): string {
     : ''
   return head + `<div class="rwrap"><table class="rost"><thead><tr><th>${t('Хантер')}</th><th>${t('Доля ставки')}</th><th></th></tr></thead>`
     + `<tbody>${rows}${empty}</tbody></table></div>${candH}</div>`
+}
+
+/** Эксперты: кто проводит консультации и как добавить нового. Только руководителям. */
+function expertsBlock(c: Ctx): string {
+  if (!c.mgr) return ''
+  const own = c.r.v2?.experts ?? {}
+  const all = c.r.v2?.more ?? {}
+  const rows = Object.keys(c.experts).map(x => {
+    const n = esc(x)
+    const sheet = x in own
+    return `<tr data-name="${n}"><td>${n}</td><td>${sheet ? t('есть в таблице собеседований') : t('добавлен здесь')}</td><td class="r-act">`
+      + (sheet ? '' : `<button type="button" class="btn sm x-drop" data-name="${n}">${t('Убрать')}</button>`) + '</td></tr>'
+  }).join('')
+  const cand = Object.keys(all).filter(x => !(x in c.experts))
+  const candH = cand.map(x => {
+    const n = sumDays(all[x].booked, c.r.days ?? [])
+    return `<div class="cand-r"><span class="cand-n">${esc(x)}</span><span class="cand-s">${t('записей {booked}', { booked: fmt(n) })}</span>`
+      + `<button type="button" class="btn sm x-add" data-name="${esc(x)}">${t('Добавить')}</button></div>`
+  }).join('')
+  return `<div id="eksperty"><h3>${t('Эксперты')}</h3>`
+    + `<p>${t('Кто проводит консультации. По ним строится таблица «Консультации по неделям» и столбцы норм выше.')}</p>`
+    + `<div class="rwrap"><table class="rost"><thead><tr><th>${t('Эксперт')}</th><th>${t('Откуда')}</th><th></th></tr></thead>`
+    + `<tbody>${rows || `<tr><td colspan="3" class="r-empty">${t('Список пуст.')}</td></tr>`}</tbody></table></div>`
+    + `<div class="cand"><h4>${t('Как добавить эксперта')}</h4><ol class="steps">`
+    + `<li>${t('В Битриксе, в карточке сделки, откройте настройки поля «На кого записано собеседование» и добавьте в список имя и фамилию.')}</li>`
+    + `<li>${t('Здесь нажмите «Пересчитать» вверху страницы: имя появится ниже, рядом будет кнопка «Добавить».')}</li>`
+    + `<li>${t('Заполните его столбец в нормах выше.')}</li>`
+    + `<li>${t('В таблице собеседований, на листе «⚡ Кнопки», нажмите «Пересобрать лист текущего месяца» — там у эксперта появится свой блок.')}</li></ol>`
+    + (candH || `<p class="r-empty">${t('Новых имён в Битриксе сейчас нет.')}</p>`) + '</div></div>'
 }
 
 function norms(c: Ctx): string {
@@ -1208,13 +1255,13 @@ function norms(c: Ctx): string {
       nrow(t('Доходимость'), t('пришли из записанных, %'), cl => (cl.h
         ? I(cl, 'heldPct', cl.cfg.heldPct, t('доходимость'), t('не задана'), 'pct')
         : Off(cl, t('доходимость'), t('не задана'))))]],
-    ['exp', t('Консультации — для того, кто их проводит'), [
+    ...(c.exp ? [['exp', t('Консультации — для того, кто их проводит'), [
       nrow(t('Назначено к эксперту в будний день'), t('записи к нему от всех хантеров'), cl => (cl.h
         ? nna(t('свои записи — в строке «План записей»'))
         : expLive('expBook', 'book_day', t('назначено к эксперту в будний день'))(cl))),
       nrow(t('Проведено в будний день'), t('одно число или «от–до»'), expLive('conduct', 'conduct_day', t('проведено в будний день'))),
       nrow(t('Продаж в неделю'), t('оплат'), expLive('salesWeek', 'sales_week', t('продаж в неделю'))),
-      nrow(t('Конверсия в продажу'), t('оплат от проведённых, %'), expLive('conv', 'conv', t('конверсия в продажу')))]],
+      nrow(t('Конверсия в продажу'), t('оплат от проведённых, %'), expLive('conv', 'conv', t('конверсия в продажу')))]] as [string, string, string[]]] : []),
     ...(showPay ? [['pay', t('Оплата хантера, тенге'), [
       nrow(t('Оклад за месяц'), t('полный — при норме разговора за все будни месяца; у нового 0, пока не впишут'),
         money2('base', t('оклад за месяц'))),
@@ -1243,7 +1290,7 @@ function norms(c: Ctx): string {
       ? `<p class="lead">${t('Нормы задаёт руководитель, здесь они только для просмотра. По ним окрашиваются клетки страницы и считается заработок. Пустое поле — норма не задана: по ней ничего не окрашивается и не начисляется. Ставки оплаты видны только в вашем столбце. Группу строк можно свернуть щелчком по её названию.')}</p>`
       : `<p class="lead">${t('Все планы и ставки задаются здесь, по каждому человеку. По ним окрашиваются клетки страницы и считается заработок. Пустое поле — норма не задана: по ней ничего не окрашивается и не начисляется. Группу строк можно свернуть щелчком по её названию.')}</p>`)
     + `<p class="lead"><b>${t('Нормы задаются на месяц.')}</b> ${t('Поменяли посреди месяца — новая норма действует на весь этот месяц: клетки, недели и оклад пересчитываются. Прошлые месяцы остаются по своим нормам. Следующий месяц начинается с норм последнего, пока их не поменяют.')}</p>`
-    + table + gridH + rosterBlock(c) + '</section>'
+    + table + gridH + rosterBlock(c) + expertsBlock(c) + '</section>'
 }
 
 // ── заработок за месяц: оклад от разговора, ставка за пришедших, сетка недели ──────

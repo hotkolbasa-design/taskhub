@@ -355,12 +355,20 @@ export type HvConfig = {
   dates: Record<string, { start?: string | null; end?: string | null }>   // первый и последний рабочий день
   links: Record<string, string>      // сотрудник CRM → id профиля TaskHub; '' — связь снята руками
   viewers: string[] | null           // кто видит нормы и заработок всех; null — руководители (админы)
+  experts: Record<string, string>    // эксперты, добавленные из раздела: имя → месяц, с которого показывать
 }
 
 /** Лист месяца таблицы звонков, блок «ПЛАН И ФАКТ»: по нему сейчас платят. Только руководителям. */
 export type HvSheetPay = {
   base: number | null; pay: number | null; hasPayRow: boolean
   fact: number; wa: number; days: number; plan: number      // минуты и дни, как в листе
+}
+
+export type HvExpert = {
+  booked: HvDayMap; held: HvDayMap; prepay: HvDayMap         // лист месяца, «<Имя> · итоги»
+  done: HvDayMap; zapBooked: HvDayMap                        // «⚙ Записи»: ✅ и 💵 / всё, кроме 🔄
+  sales: HvDayMap                                            // «⚙ Оплаты» по дню оплаты
+  salesPrev: number                                          // из них — с консультаций прошлых месяцев
 }
 
 /** Данные таблицы «Собеседования» для вида v2: живые, этот лист не архивируется. */
@@ -371,12 +379,8 @@ export type HvExtras = {
     weeks: { fact: number; held: number; prepay: number; ahead?: number }[]   // ahead — время консультации ещё не наступило
     month: { booked: number; held: number; prepay: number }
   }>
-  experts: Record<string, {                                  // ключ — имя эксперта, как в «Итогах»
-    booked: HvDayMap; held: HvDayMap; prepay: HvDayMap       // лист месяца, «<Имя> · итоги»
-    done: HvDayMap; zapBooked: HvDayMap                      // «⚙ Записи»: ✅ и 💵 / всё, кроме 🔄
-    sales: HvDayMap                                          // «⚙ Оплаты» по дню оплаты
-    salesPrev: number                                        // из них — с консультаций прошлых месяцев
-  }>
+  experts: Record<string, HvExpert>                          // ключ — имя эксперта, как в «Итогах»
+  more?: Record<string, HvExpert>                            // есть в Битриксе, но не в листе месяца: показываются после добавления
   bookedTo: Record<string, Record<string, number>>           // хантер (имя) → эксперт → записей за месяц
   sheetPay: Record<string, HvSheetPay>
 }
@@ -391,4 +395,5 @@ export type HvAccess = {
   mgr: boolean                 // видит нормы, условия оплаты и заработок всех
   me: string | null            // сотрудник CRM, связанный с текущим аккаунтом
   self: string                 // id текущего аккаунта
+  exp: boolean                 // видит консультации экспертов: руководитель или сам эксперт
 }

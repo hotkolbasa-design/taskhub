@@ -287,6 +287,8 @@ export function attachHunters2(root: HTMLElement, ctx: Hv2Ctx): () => void {
       const goal = v > 0 ? (k === 'conv' ? v / 100 : v * (/^(sales|book)_week$/.test(k) ? n / 5 : n)) : 0
       td.classList.remove('ok', 'warn', 'bad', 'plain')
       td.classList.add(goal ? status(f / goal)[0] : 'plain')
+      const of = td.querySelector('.of')
+      if (of) of.textContent = goal ? `/ ${fmt(goal)}` : ''
     }
   }
 
@@ -910,6 +912,12 @@ export function attachHunters2(root: HTMLElement, ctx: Hv2Ctx): () => void {
       if (yes) {
         const name = yes.closest('tr')?.dataset.name ?? ''
         commit('roster', { roster: roster.filter(h => h.name !== name), fks: [], busy: yes })
+        return
+      }
+      const ex = el.closest<HTMLElement>('.x-add, .x-drop')
+      if (ex) {
+        const name = ex.dataset.name ?? ''
+        if (name) commit('cfg', { patch: { experts: { [name]: ex.classList.contains('x-add') ? r.monthKey : null } }, fks: [], busy: ex })
         return
       }
       const add = el.closest<HTMLElement>('.r-add')

@@ -711,7 +711,6 @@ export const crm: Record<string, string> = {
   'план записей не задан': 'no booking target set',
   'план {n} в будний день × {days}': 'target {n} per weekday × {days}',
   'план {n} в неделю': 'target {n} a week',
-  ', первая неделя — по дням с выхода': ', first week counted from the start date',
   'Сколько записанных пришли на консультацию': 'How many booked clients came to the consultation',
   'Сколько записанных пришли': 'How many booked clients came',
   'Записали': 'Booked',
@@ -1048,7 +1047,6 @@ export const crm: Record<string, string> = {
   'два аккаунта «{name}» — выберите': 'two “{name}” accounts — pick one',
   ' и ': ' and ',
   ' · неделя идёт': ' · week in progress',
-  ', на стыке месяцев — по дням': ', weeks spanning two months counted by day',
   '; ещё впереди: {n}': '; still ahead: {n}',
   '; записей на следующие недели: {n}': '; booked for later weeks: {n}',
   '; сегодня — {n}': '; today — {n}',
@@ -1075,6 +1073,25 @@ export const crm: Record<string, string> = {
     'Bookings and show rate are as of now and use the same figures as the interviews workbook: the current week counts in full, including bookings for its remaining days. While the week is in progress, colour shows a lag only over the days already past, and consultations that haven’t taken place yet don’t lower the show rate.',
   'Наборы, разговор и часы в карточке — по вчерашний день включительно: сегодняшний день не входит ни в план, ни в факт, пока не закончится. Норма — за прошедшие будние дни, с первого рабочего дня человека. Выходные в «За месяц» входят, в норму дня — нет. Сегодняшние цифры — в таблицах по дням.':
     'Dials, talk time and hours in the card run through yesterday: today is in neither the target nor the actual until it ends. The target covers past weekdays, starting from the person’s first working day. Weekends are included in “For the month” but not in the daily target. Today’s figures are in the daily tables.',
+  ', за {week} — {plan} ({days} из 5)': ', {plan} for {week} ({days} of 5)',
+  '+ Добавить эксперта': '+ Add an expert',
+  'Новый хантер появится здесь сам, под таблицей, — после первых звонков или записей. Нажмите «Добавить», затем выше заполните его столбец: нормы, первый рабочий день, оклад, ставку и сетку.':
+    'A new hunter appears here automatically, below the table, after their first calls or bookings. Click “Add”, then fill in their column above: targets, first working day, base salary, rate and pay scale.',
+  'есть в таблице собеседований': 'listed in the interviews workbook',
+  'добавлен здесь': 'added here',
+  'Эксперты': 'Experts',
+  'Откуда': 'Source',
+  'Кто проводит консультации. По ним строится таблица «Консультации по неделям» и столбцы норм выше.':
+    'Who runs the consultations. They make up the “Consultations by week” table and the target columns above.',
+  'Как добавить эксперта': 'How to add an expert',
+  'В Битриксе, в карточке сделки, откройте настройки поля «На кого записано собеседование» и добавьте в список имя и фамилию.':
+    'In Bitrix, open the settings of the deal field that says who the interview is booked with, and add the first and last name to the list.',
+  'Здесь нажмите «Пересчитать» вверху страницы: имя появится ниже, рядом будет кнопка «Добавить».':
+    'Click “Recalculate” at the top of this page: the name appears below with an “Add” button next to it.',
+  'Заполните его столбец в нормах выше.': 'Fill in their column in the targets above.',
+  'В таблице собеседований, на листе «⚡ Кнопки», нажмите «Пересобрать лист текущего месяца» — там у эксперта появится свой блок.':
+    'In the interviews workbook, on the “⚡ Кнопки” sheet, click “Пересобрать лист текущего месяца” to give the expert their own block there.',
+  'Новых имён в Битриксе сейчас нет.': 'There are no new names in Bitrix right now.',
 }
 
 export const crmPlurals: Record<string, [string, string]> = {
