@@ -6,7 +6,6 @@ const MARKETING_MILESTONES: MilestoneDef[] = [
   { name: 'Собеседование назначено', source: 'leads' },
   { name: 'Собеседование проведено', source: 'deals', pipeline: 'Собеседование' },
   { name: 'Предоплата получена', source: 'deals', pipeline: 'Собеседование' },
-  { name: 'Одобрен педсоветом', source: 'deals', pipeline: 'Продажи' },
   { name: 'Полная оплата есть', source: 'deals', pipeline: 'Продажи' },
 ]
 
@@ -18,9 +17,30 @@ const OVERALL_MILESTONES: MilestoneDef[] = [
   // уезжает в «Продажи» с той же стадией. Считать обе — значит посчитать одно событие
   // дважды, и дедупликация тут не спасает: повторная отметка приходит другим месяцем
   { name: 'Предоплата получена', source: 'deals', pipeline: 'Собеседование' },
-  { name: 'Одобрен педсоветом', source: 'deals', pipeline: 'Продажи' },
   { name: 'Полная оплата есть', source: 'deals', pipeline: 'Продажи' },
 ]
+
+// Этапы, убранные из воронки маркетинга: CV под «Предоплатой» — сразу к полной оплате.
+// В замороженных месяцах они ещё лежат в снимке — прячем при чтении
+const RETIRED_MILESTONES = new Set(['Одобрен педсоветом'])
+
+type WithMilestones = { milestones?: MilestoneStat[] }
+
+export function dropRetiredMilestones<T extends Record<string, unknown>>(snapshot: T): T {
+  const mk = snapshot.marketing as { overall?: WithMilestones; sources?: WithMilestones[]; groups?: WithMilestones[] } | undefined
+  if (!mk) return snapshot
+  const clean = <S extends WithMilestones>(x: S): S =>
+    x.milestones ? { ...x, milestones: x.milestones.filter(m => !RETIRED_MILESTONES.has(m.name)) } : x
+  return {
+    ...snapshot,
+    marketing: {
+      ...mk,
+      overall: mk.overall && clean(mk.overall),
+      sources: mk.sources?.map(clean),
+      groups: mk.groups?.map(clean),
+    },
+  }
+}
 
 const REVENUE_STAGE = 'Полная оплата есть'
 const REVENUE_PIPELINE = 'Продажи'

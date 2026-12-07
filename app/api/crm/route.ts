@@ -10,6 +10,7 @@ import { freezeHunterMonth } from '@/lib/crm/hunters'
 import { getHunterReportV2, withAccess, isHunterMgr, patchHunterConfig, type HvPatch } from '@/lib/crm/hunters-v2'
 import { saveHunterSettings, saveHunterNote, saveHunters } from '@/lib/crm/settings'
 import { readSheetRows } from '@/lib/crm/read-sheet'
+import { dropRetiredMilestones } from '@/lib/crm/marketing'
 import { getMonthDays, isTestTitle } from '@/lib/crm/utils'
 import { getStudentStats, syncStudentMoves } from '@/lib/crm/students'
 import { unstable_cache } from 'next/cache'
@@ -68,7 +69,7 @@ export async function GET(req: NextRequest) {
       if (fresh) revalidateTag(crmCacheTag(month), 'max')
 
       const data = snapshot
-        ? { ...snapshot, frozen: true }
+        ? { ...dropRetiredMilestones(snapshot), frozen: true }
         : { ...(await getCachedDashboard(month)), frozen: false }
 
       const excludedSources = await getExcludedSources()
