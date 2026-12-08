@@ -1,6 +1,6 @@
-// Кто видит раздел CRM: админы, маркетологи (по должности) и отделы маркетинга/продаж.
+// Кто видит раздел CRM: админы, маркетологи (по должности), руководство и отделы маркетинга/продаж.
 // Английские названия — для демо-копии: там отделы и должности по-английски (scripts/demo_data.py).
-export const CRM_DEPARTMENTS = ['маркетинг', 'отдел продаж', 'marketing', 'sales']
+export const CRM_DEPARTMENTS = ['управление', 'маркетинг', 'отдел продаж', 'management', 'marketing', 'sales']
 const CRM_POSITIONS = ['маркетолог', 'marketer']
 
 export function canAccessCrm(p: {

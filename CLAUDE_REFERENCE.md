@@ -442,7 +442,7 @@ async function handleRemove(id) {
 - В профиле пользователя (`admin-user-drawer`) поле «Отдел» — кастомный combobox (`DepartmentCombobox`): список существующих отделов (distinct из `profiles.department`, передаётся пропом `departments` из `admin-users-client`) + поиск + «Добавить «X»» (вписать новый). Новый отдел сохраняется при сохранении профиля и появляется в списке. Отдельной таблицы отделов нет.
 
 ### Доступ к CRM
-- `lib/utils/crm-access.ts` (`canAccessCrm`): CRM видят админы, должность «маркетолог» И отделы `Маркетинг`/`Отдел продаж` (`CRM_DEPARTMENTS`, сравнение lowercase+trim). Используется в сайдбаре (`sidebar-nav`) и гарде страницы (`crm/page`). В layout в профиль добавлен `department`.
+- `lib/utils/crm-access.ts` (`canAccessCrm`): CRM видят админы, должность «маркетолог» И отделы `Управление`/`Маркетинг`/`Отдел продаж` (`CRM_DEPARTMENTS`, сравнение lowercase+trim; «Управление» добавлено 08.12.2026 — руководство без роли админа). Тем же правилом открыты `/podskazchik`, `/predlozheniya`, `/api/crm`, и из этих же аккаунтов выбирается привязка хантеров (`hunters-v2.ts`, `crmProfiles`). Используется в сайдбаре (`sidebar-nav`) и гарде страницы (`crm/page`). В layout в профиль добавлен `department`.
 
 ### Заявки на расходы (`/expenses`)
 Отдел просит купить — утверждающие разбирают заявки раз в неделю. Таблицы: `expense_requests`, `expense_request_comments`, `expense_request_activities` (миграция `20260925100000_expense_requests.sql`).

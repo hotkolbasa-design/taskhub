@@ -1,5 +1,5 @@
 // Подсказчик хантера под аккаунтом TaskHub. Без входа proxy.ts уводит на /login?next=/podskazchik.
-// Доступ — как к CRM (canAccessCrm): админы, маркетологи, отделы «Маркетинг» и «Отдел продаж».
+// Доступ — как к CRM (canAccessCrm): админы, маркетологи, отделы «Управление», «Маркетинг» и «Отдел продаж».
 // Страница самостоятельная (не в layout дашборда): хантер держит её во вкладке рядом с Битриксом.
 import { createClient } from '@/lib/supabase/server'
 import { canAccessCrm } from '@/lib/utils/crm-access'
