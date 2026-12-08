@@ -127,6 +127,20 @@ export async function GET(req: NextRequest) {
   }
 }
 
+/**
+ * 4-го числа скрипт таблицы уносит строки прошлого месяца в архив. После этого месяц живёт только
+ * снимком: пересчёт по рабочим листам дал бы нули, а разморозка стёрла бы единственную копию.
+ */
+async function monthArchived(monthKey: string): Promise<boolean> {
+  const [y, m] = monthKey.split('-').map(Number)
+  const days = new Set(getMonthDays(y, m - 1))
+  const rows = await readSheetRows('Лиды')
+  return !rows.some(r => days.has(r.dateKey))
+}
+
+const ARCHIVED_ERROR = () =>
+  t('Строки этого месяца уже перенесены в архивную таблицу — пересчёт по рабочим листам обнулил бы месяц. Снимок оставлен как есть.')
+
 export async function POST(req: NextRequest) {
   const userId = await crmUser()
   if (!userId) return denied()
@@ -144,12 +158,18 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'freeze') {
+      if (await readSnapshot(body.monthKey) && await monthArchived(body.monthKey)) {
+        return NextResponse.json({ error: ARCHIVED_ERROR() }, { status: 409 })
+      }
       const data = await computeDashboardData(body.monthKey)
       await writeSnapshot(body.monthKey, data)
       dropCache(body.monthKey)
       return NextResponse.json({ ok: true })
     }
     if (action === 'unfreeze') {
+      if (await monthArchived(body.monthKey)) {
+        return NextResponse.json({ error: ARCHIVED_ERROR() }, { status: 409 })
+      }
       await deleteSnapshot(body.monthKey)
       dropCache(body.monthKey)
       return NextResponse.json({ ok: true })

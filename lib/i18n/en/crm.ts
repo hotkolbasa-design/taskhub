@@ -54,6 +54,7 @@ export const crm: Record<string, string> = {
   'Данные будут заново загружены из таблицы и снапшот обновится. Это может занять несколько секунд.':
     'Data will be reloaded from the sheet and the snapshot updated. This may take a few seconds.',
   'Ошибка при заморозке: {error}': 'Failed to lock the month: {error}',
+  'Строки этого месяца уже перенесены в архивную таблицу — пересчёт по рабочим листам обнулил бы месяц. Снимок оставлен как есть.': 'This month’s rows have already been moved to the archive spreadsheet — recalculating from the working sheets would zero the month. The snapshot was kept as is.',
   'Ошибка при разморозке: {error}': 'Failed to unlock the month: {error}',
   'Убедитесь, что переменные GOOGLE_SERVICE_ACCOUNT_KEY и GOOGLE_SPREADSHEET_ID добавлены в настройки Vercel.':
     'Make sure GOOGLE_SERVICE_ACCOUNT_KEY and GOOGLE_SPREADSHEET_ID are set in the Vercel settings.',

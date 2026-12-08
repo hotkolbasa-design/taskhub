@@ -36,6 +36,24 @@ function sumForWeek(rows: SheetRow[], weekDays: string[]): number {
   return rows.filter(r => set.has(r.dateKey)).length
 }
 
+/**
+ * Листы «Лиды» и «Сделки» — лог событий: карточка, которую роботы Битрикса гоняют по кругу между
+ * двумя стадиями, даёт тысячи строк за вечер (октябрь и ноябрь 2026: до 2 800 строк на один лид).
+ * Поэтому карточка считается в стадии один раз за месяц — в день первого входа, как в «Маркетинге»
+ * и в истории стадий Битрикса. Строки без ссылки опознать нельзя — они идут как есть.
+ */
+function firstEntries(rows: SheetRow[], monthDays: Set<string>): SheetRow[] {
+  const first = new Map<string, SheetRow>()
+  const withoutId: SheetRow[] = []
+  for (const r of rows) {
+    if (!monthDays.has(r.dateKey)) continue
+    if (!r.id) { withoutId.push(r); continue }
+    const prev = first.get(r.id)
+    if (!prev || r.ts < prev.ts) first.set(r.id, r)
+  }
+  return [...first.values(), ...withoutId]
+}
+
 export function buildPipelineStats(
   name: string,
   stages: string[],
@@ -44,10 +62,11 @@ export function buildPipelineStats(
   weeks: string[][],
   pipelineFilter: (r: SheetRow) => boolean
 ): PipelineStat {
+  const monthDays = new Set(days)
   const stageStats: MilestoneStat[] = stages.map(stageName => {
-    const matching = rows.filter(r =>
+    const matching = firstEntries(rows.filter(r =>
       r.stage === stageName && pipelineFilter(r) && !isTestTitle(r.title)
-    )
+    ), monthDays)
     const dayValues = days.map(d => countOnDay(matching, d))
     const weekValues = weeks.map(w => sumForWeek(matching, w))
     const total = dayValues.reduce((a, b) => a + b, 0)
