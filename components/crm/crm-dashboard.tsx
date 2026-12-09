@@ -207,11 +207,25 @@ function SourceModal({ sources, excluded, onChange, onClose }: {
 
 // ─── Table row helpers (native HTML table elements) ───────────────────────────
 
+const WEEKDAYS = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс']
+
+// "2026-12-05" → "сб"
+function weekdayShort(iso: string | undefined): string {
+  if (!iso) return ''
+  const [y, m, d] = iso.split('-').map(Number)
+  return t(WEEKDAYS[(new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7])
+}
+
 function HeadRow({ data }: { data: DashData }) {
   return (
     <tr>
       <th className="crm-cell crm-col-label crm-head crm-lbl" />
-      {data.days.map(d => <th key={d} className="crm-cell crm-head crm-col-day">{d}</th>)}
+      {data.days.map((d, i) => (
+        <th key={d} className="crm-cell crm-head crm-col-day">
+          <span>{d}</span>
+          <span className="crm-week-sub">{weekdayShort(data.daysIso?.[i])}</span>
+        </th>
+      ))}
       {data.weeks.map(w => (
         <th key={w} className="crm-cell crm-head crm-col-week">
           <span>{w}</span>
