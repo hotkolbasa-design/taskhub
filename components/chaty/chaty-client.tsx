@@ -330,6 +330,11 @@ function AdminView({ items, setPatch, dropPatch }: {
     for (const z of items) c[z.status]++
     return c
   }, [items])
+  // Бейдж в меню — сразу по списку страницы (с оптимистичными правками): server actions идут по одному,
+  // и пересчёт с сервера приходил через несколько секунд после «Отдать на разбор»
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent('chat-complaints-count', { detail: count.new }))
+  }, [count.new])
   const selected = items.filter(z => z.status === 'new' && !unchecked.has(z.id)).map(z => z.id)
   const visible = tab === 'all' ? items : items.filter(z => z.status === tab)
 

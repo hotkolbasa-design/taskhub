@@ -212,7 +212,7 @@ export default function SidebarNav({ profile, demo = false }: { profile: Profile
     return () => { clearInterval(interval); window.removeEventListener('pending-users-changed', onChanged) }
   }, [isAdmin, loadPending])
 
-  // Новые заявки «Чужие чаты» — так же, как ожидающие пользователи; событие шлёт «Отдать на разбор»
+  // Новые заявки «Чужие чаты» — так же, как ожидающие пользователи; страница /chaty присылает число сама (chat-complaints-count)
   const [complaintsCount, setComplaintsCount] = useState(0)
   const loadComplaints = useCallback(async () => {
     if (!isAdmin) return
@@ -222,8 +222,14 @@ export default function SidebarNav({ profile, demo = false }: { profile: Profile
     if (!isAdmin) return
     const interval = setInterval(loadComplaints, 30000)
     const onChanged = () => loadComplaints()
+    const onCount = (e: Event) => setComplaintsCount((e as CustomEvent<number>).detail)
     window.addEventListener('chat-complaints-changed', onChanged)
-    return () => { clearInterval(interval); window.removeEventListener('chat-complaints-changed', onChanged) }
+    window.addEventListener('chat-complaints-count', onCount)
+    return () => {
+      clearInterval(interval)
+      window.removeEventListener('chat-complaints-changed', onChanged)
+      window.removeEventListener('chat-complaints-count', onCount)
+    }
   }, [isAdmin, loadComplaints])
   useEffect(() => { loadPending(); loadComplaints() }, [pathname, loadPending, loadComplaints])
 
