@@ -260,6 +260,42 @@ export type HunterReport = {
   access?: HvAccess
 }
 
+/** Конверсия в запись: новые лиды и база (`lib/crm/hunters-newbase.ts`). Только счётчики, без номеров. */
+export type NbGroup = 'new' | 'base'
+export type NbGender = 'f' | 'm' | null
+export type NbFunnel = {
+  called: number
+  reached: number
+  booked: number
+  weeks: [called: number, reached: number, booked: number][]
+}
+export type NbHunter = {
+  name: string            // ФИО из списка хантеров
+  short: string
+  gender: NbGender
+  recv: number            // лидов получил за месяц (как в разделе «Воронка»)
+  recvWeeks: number[]
+  appointed: number       // назначил собеседований по Битриксу — для сверки с записями
+  new: NbFunnel
+  base: NbFunnel
+  nocall: number          // записи без звонка этого хантера человеку
+  remind: Record<NbGroup, number>  // звонки уже записанным людям — не обзвон
+}
+export type NbData = {
+  monthKey: string
+  computedAt: string
+  live: boolean
+  today: string
+  weeks: { a: string; b: string; open: boolean }[]
+  hunters: NbHunter[]
+  recvDept: number
+  reasons: Record<string, number>
+  ages: Record<string, number>     // «корзина|new|base» → людей
+  carry: Record<NbGroup, number>
+  prevmonth: number
+  n14: { cn: [number, number, number]; c14: [number, number, number] }
+}
+
 export type HunterStat = {
   name: string
   share: number

@@ -8,6 +8,7 @@ import { getExcludedSources, saveExcludedSources, saveMergedGroups, saveMonthPla
 import { normalizePlan } from '@/lib/crm/plan'
 import { freezeHunterMonth } from '@/lib/crm/hunters'
 import { getHunterReportV2, withAccess, isHunterMgr, patchHunterConfig, type HvPatch } from '@/lib/crm/hunters-v2'
+import { getNewBase } from '@/lib/crm/hunters-newbase'
 import { saveHunterSettings, saveHunterNote, saveHunters } from '@/lib/crm/settings'
 import { readSheetRows } from '@/lib/crm/read-sheet'
 import { dropRetiredMilestones } from '@/lib/crm/marketing'
@@ -34,6 +35,9 @@ async function crmUser(): Promise<string | null> {
     .maybeSingle()
   return !!profile && profile.status === 'active' && canAccessCrm(profile) ? user.id : null
 }
+
+// «Новые лиды и база» читает Битрикс по всем номерам месяца — до полуминуты без кэша
+export const maxDuration = 120
 
 const denied = () => NextResponse.json({ error: t('Нет доступа к CRM') }, { status: 401 })
 
@@ -83,6 +87,14 @@ export async function GET(req: NextRequest) {
       if (searchParams.get('fresh') === '1') revalidateTag(`crm-hunters:${month}`, { expire: 0 })
       // деньги, связи аккаунтов и список «кто видит» — по правам человека, вне общего кэша
       return NextResponse.json(await withAccess(await getHunterReportV2(month), userId))
+    }
+
+    if (action === 'hunters-nb') {
+      const month = searchParams.get('month')
+      if (!month) return NextResponse.json({ error: 'month required' }, { status: 400 })
+      // свой тег: правка норм сбрасывает crm-hunters:<месяц>, а этот расчёт от норм не зависит
+      if (searchParams.get('fresh') === '1') revalidateTag(`crm-hunters-nb:${month}`, { expire: 0 })
+      return NextResponse.json(await getNewBase(month))
     }
 
     if (action === 'students') {

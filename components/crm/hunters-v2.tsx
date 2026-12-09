@@ -4,7 +4,7 @@
 // HTML-строкой (lib/crm/hunters-v2-view.ts), поведение навешивается отдельно: так вёрстка и
 // пересчёт остаются теми же, что в макете, а не пересказом на JSX.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Hunter, HunterReport } from '@/lib/crm/types'
+import type { Hunter, HunterReport, NbData } from '@/lib/crm/types'
 import type { HvPatch } from '@/lib/crm/hunters-v2'
 import { renderHunters2 } from '@/lib/crm/hunters-v2-view'
 import { attachHunters2 } from './hunters-v2-behaviour'
@@ -20,6 +20,16 @@ async function fetchReport(monthKey: string, fresh: boolean): Promise<HunterRepo
   return (await res.json()) as HunterReport
 }
 
+// «Новые лиды и база» — отдельный запрос: он читает Битрикс по всем номерам месяца и считается дольше
+// остального раздела, поэтому раздел показывается сразу, а этот блок дорисовывается, когда готов
+async function fetchNewBase(monthKey: string, fresh: boolean): Promise<NbData | null> {
+  const res = await fetch(`/api/crm?action=hunters-nb&month=${monthKey}${fresh ? '&fresh=1' : ''}`)
+  if (!res.ok) throw new Error(String(res.status))
+  return (await res.json()) as NbData | null
+}
+
+type NbState = NbData | 'loading' | 'error' | null
+
 const REFRESH_MS = 5 * 60_000
 
 export function HuntersV2({ monthKey }: { monthKey: string }) {
@@ -28,20 +38,36 @@ export function HuntersV2({ monthKey }: { monthKey: string }) {
   const [refreshing, setRefreshing] = useState(false)
   const [freezing, setFreezing] = useState(false)
   const [msg, setMsg] = useState('')
+  const [nb, setNb] = useState<NbState>('loading')
   const rootRef = useRef<HTMLDivElement | null>(null)
   // раскрытые группы и прочее состояние вида: страница перерисовывается после каждой правки
   const uiRef = useRef<Record<string, unknown>>({})
   const focusRef = useRef<string | null>(null)
   const scrollRef = useRef<number[] | null>(null)
 
+  // страница перерисовывается целиком — запоминаем фокус и прокрутку таблиц вбок
+  const rememberFocus = () => {
+    const el = document.activeElement as HTMLElement | null
+    focusRef.current = rootRef.current?.contains(el) ? el?.closest('[data-fk]')?.getAttribute('data-fk') ?? null : null
+    scrollRef.current = [...(rootRef.current?.querySelectorAll('.scroll') ?? [])].map(x => x.scrollLeft)
+  }
+  // до первой отрисовки запоминать нечего: иначе раздел не прокрутится к сегодняшнему дню
+  const keepView = useCallback(() => { if (rootRef.current?.childElementCount) rememberFocus() }, [])
+
+  // ошибка при обновлении не стирает уже показанные цифры
+  const applyNb = useCallback((p: Promise<NbData | null>) => p
+    .then(d => { keepView(); setNb(d) })
+    .catch(() => setNb(prev => (prev && typeof prev === 'object' ? prev : 'error'))), [keepView])
+
   const load = useCallback(async (fresh: boolean) => {
     if (fresh) setRefreshing(true)
+    if (fresh) applyNb(fetchNewBase(monthKey, true))
     try {
       setReport(await fetchReport(monthKey, fresh))
     } catch {
       setMsg(t('Не удалось загрузить данные. Обновите страницу.'))
     } finally { setLoading(false); setRefreshing(false) }
-  }, [monthKey])
+  }, [monthKey, applyNb])
 
   // смена месяца пересоздаёт раздел (key в crm-dashboard), поэтому здесь только первая загрузка
   useEffect(() => {
@@ -50,15 +76,9 @@ export function HuntersV2({ monthKey }: { monthKey: string }) {
       .then(rep => { if (alive) setReport(rep) })
       .catch(() => { if (alive) setMsg(t('Не удалось загрузить данные. Обновите страницу.')) })
       .finally(() => { if (alive) setLoading(false) })
+    applyNb(fetchNewBase(monthKey, false).then(d => { if (!alive) throw new Error('gone'); return d }))
     return () => { alive = false }
-  }, [monthKey])
-
-  // страница перерисовывается целиком — запоминаем фокус и прокрутку таблиц вбок
-  const rememberFocus = () => {
-    const el = document.activeElement as HTMLElement | null
-    focusRef.current = rootRef.current?.contains(el) ? el?.closest('[data-fk]')?.getAttribute('data-fk') ?? null : null
-    scrollRef.current = [...(rootRef.current?.querySelectorAll('.scroll') ?? [])].map(x => x.scrollLeft)
-  }
+  }, [monthKey, applyNb])
 
   // Хантеры держат раздел открытым весь день: идущий месяц подтягивается сам раз в пять минут и при возврате
   // на вкладку. Пока человек печатает или открыт список — не трогаем, чтобы не сбить ввод
@@ -81,6 +101,8 @@ export function HuntersV2({ monthKey }: { monthKey: string }) {
       try {
         const next = await fetchReport(monthKey, false)
         if (alive && !typing()) { rememberFocus(); setReport(next) }
+        const nbNext = await fetchNewBase(monthKey, false)
+        if (alive && !typing()) { rememberFocus(); setNb(nbNext) }
       } catch {} finally { busy = false }
     }
     const timer = setInterval(tick, 60_000)
@@ -139,7 +161,7 @@ export function HuntersV2({ monthKey }: { monthKey: string }) {
     } finally { setFreezing(false) }
   }, [monthKey, load])
 
-  const html = useMemo(() => (report ? renderHunters2(report, report.today) : ''), [report])
+  const html = useMemo(() => (report ? renderHunters2(report, report.today, nb) : ''), [report, nb])
 
   useLayoutEffect(() => {
     const root = rootRef.current
