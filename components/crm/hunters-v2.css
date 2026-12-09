@@ -483,6 +483,7 @@
 .hv2 .nb .wk th.who{text-align:left;font-size:13.5px;font-weight:600;position:sticky;left:0;background:var(--surface);z-index:1;padding-right:6px}
 .hv2 .nb .wk th.rl{text-align:left;font-weight:500;font-size:12.5px;white-space:nowrap;padding-right:8px}
 .hv2 .nb .wk th.rl small{display:block;font-weight:400;color:var(--text2);font-size:12px;padding-left:16px;white-space:normal}
+.hv2 .nb .wk th.rl small i{font-style:normal;white-space:nowrap}
 .hv2 .nb .wk td.c{text-align:center;border-radius:6px;padding:4px 6px;height:50px;line-height:1.25}
 .hv2 .nb .wk td.c.new{background:color-mix(in srgb,var(--g-new) 10%,var(--surface))}
 .hv2 .nb .wk td.c.base{background:color-mix(in srgb,var(--g-base) 10%,var(--surface))}

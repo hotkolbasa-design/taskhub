@@ -1661,7 +1661,7 @@ function nbWeeks(nb: NbData, people: { h: NbHunter }[]): string {
     })
     // строка 1 — главная мера: все записи ÷ полученные лиды, с цветом нормы
     s += `<tr class="r1"><th class="who" rowspan="3">${esc(who)}</th><th class="rl">${t('Все записи')}`
-      + `<small>${t('{wrote} / {got} лидов', { wrote, got })}</small></th>`
+      + `<small>${t('{wrote} / {got} лидов', { wrote: `<i>${wrote}</i>`, got: `<i>${got}</i>` })}</small></th>`
     W.forEach((w, k) => {
       const lab = span2(w.a, w.b)
       const rv = h.recvWeeks[k] ?? 0
@@ -1687,7 +1687,7 @@ function nbWeeks(nb: NbData, people: { h: NbHunter }[]): string {
       const row = h[g]
       const name = t(NB_GROUPS[g][0])
       const low = name.toLowerCase()
-      s += `<tr class="r${j + 2}"><th class="rl"><span class="gd ${g}" aria-hidden="true"></span>${name}<small>${wrote} / ${called}</small></th>`
+      s += `<tr class="r${j + 2}"><th class="rl"><span class="gd ${g}" aria-hidden="true"></span>${name}<small><i>${wrote}</i> / <i>${called}</i></small></th>`
       W.forEach((w, k) => {
         const lab = span2(w.a, w.b)
         const [c, r, bk] = row.weeks[k] ?? [0, 0, 0]
