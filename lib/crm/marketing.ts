@@ -46,18 +46,17 @@ const REVENUE_STAGE = 'Полная оплата есть'
 const REVENUE_PIPELINE = 'Продажи'
 
 const NEW_REQUEST_STAGES = ['Новая заявка (WhatsApp)', 'Новая заявка (Instagram)']
-const TO_SCHOOL_STAGE = 'Перенести в зачисление'
+// Стадии, уход в которые ПОСЛЕ «Новой заявки» снимает лид с заявок:
+// «Перенести в зачисление» — звонок показал, что человек уже учится у нас;
+// «Дубль» — карточка не новый человек: повтор, ответ на обзвон старой базы через WhatsApp
+// (Wazzup заводит лид на ответ клиента, и он проходит «Новую заявку»), номер уже в CRM
+const DROP_AFTER_REQUEST_STAGES = ['Перенести в зачисление', 'Дубль']
 
-// Последняя отметка «Перенести в зачисление» по каждому лиду.
-// Туда колл-центр уводит тех, кто после звонка оказался нашим же учеником.
-export function buildToSchoolMapPublic(leadsRows: SheetRow[]): Map<string, number> {
-  return buildToSchoolMap(leadsRows)
-}
-
-function buildToSchoolMap(leadsRows: SheetRow[]): Map<string, number> {
+// Последняя такая отметка по каждому лиду
+export function buildDropAfterRequestMap(leadsRows: SheetRow[]): Map<string, number> {
   const latest = new Map<string, number>()
   for (const r of leadsRows) {
-    if (r.stage !== TO_SCHOOL_STAGE || !r.id) continue
+    if (!DROP_AFTER_REQUEST_STAGES.includes(r.stage) || !r.id) continue
     const prev = latest.get(r.id)
     if (prev === undefined || r.ts > prev) latest.set(r.id, r.ts)
   }
@@ -68,8 +67,8 @@ function buildToSchoolMap(leadsRows: SheetRow[]): Map<string, number> {
  * Лист «Лиды» — журнал событий, одна карточка проходит стадию по несколько раз
  * (из «Новое обращение» лид уезжает в «Новая заявка» автоматически, и так по кругу).
  * Оставляем одно событие на карточку — самое раннее, за его днём лид и числится.
- * Для «Новой заявки» вдобавок убираем тех, кого ПОСЛЕ неё увели в «Перенести в зачисление»:
- * заявка засчиталась авансом, а звонок показал, что клиент уже учится у нас.
+ * Для «Новой заявки» вдобавок убираем тех, кого ПОСЛЕ неё увели в «Перенести в зачисление»
+ * или «Дубль»: заявка засчиталась авансом, а потом выяснилось, что человек не новый.
  * Отметка до заявки не в счёт — такого лида вернули в работу, и он честно новый.
  */
 /**
@@ -89,7 +88,7 @@ function uniqueDeals(rows: SheetRow[]): SheetRow[] {
   return [...first.values(), ...withoutId]
 }
 
-function uniqueLeads(rows: SheetRow[], toSchool: Map<string, number>, dropMovedToSchool: boolean): SheetRow[] {
+function uniqueLeads(rows: SheetRow[], dropped: Map<string, number>, dropAfterRequest: boolean): SheetRow[] {
   const firstByLead = new Map<string, SheetRow>()
   const withoutId: SheetRow[] = []
 
@@ -99,9 +98,9 @@ function uniqueLeads(rows: SheetRow[], toSchool: Map<string, number>, dropMovedT
     if (!prev || r.ts < prev.ts) firstByLead.set(r.id, r)
   }
 
-  const kept = dropMovedToSchool
+  const kept = dropAfterRequest
     ? [...firstByLead.values()].filter(r => {
-        const movedAt = toSchool.get(r.id)
+        const movedAt = dropped.get(r.id)
         return movedAt === undefined || movedAt < r.ts
       })
     : [...firstByLead.values()]
@@ -149,7 +148,7 @@ function buildMilestones(
   weeks: string[][],
   sourceFilter: ((r: SheetRow) => boolean) | null,
   list: MilestoneDef[],
-  toSchool: Map<string, number>
+  dropped: Map<string, number>
 ): MilestoneStat[] {
   const daySet = new Set(days)
   return list.map(m => {
@@ -169,7 +168,7 @@ function buildMilestones(
       // выпал бы из текущего, а цифры месяца зависели бы от соседнего
       matching = uniqueLeads(
         matching.filter(r => daySet.has(r.dateKey)),
-        toSchool,
+        dropped,
         names.some(n => NEW_REQUEST_STAGES.includes(n)),
       )
     }
@@ -280,17 +279,17 @@ export function buildHunterStats(
   days: string[],
   weeks: string[][],
   hunters: Hunter[],
-  toSchool: Map<string, number>,
+  dropped: Map<string, number>,
 ): HunterStat[] {
   const daySet = new Set(days)
-  const byPerson = (stages: string[], dropMovedToSchool: boolean) => (name: string) => {
+  const byPerson = (stages: string[], dropAfterRequest: boolean) => (name: string) => {
     const rows = leadsRows.filter(r =>
       stages.includes(r.stage) &&
       !isTestTitle(r.title) &&
       String(r.responsible ?? '').trim() === name &&
       daySet.has(r.dateKey)
     )
-    return uniqueLeads(rows, toSchool, dropMovedToSchool)
+    return uniqueLeads(rows, dropped, dropAfterRequest)
   }
   const newRequests = byPerson(NEW_REQUEST_STAGES, true)
   const appointments = byPerson(['Собеседование назначено'], false)
@@ -331,7 +330,7 @@ export function buildMarketingStats(
 ) {
   const sources = collectSources(leadsRows, dealsRows)
 
-  const toSchool = buildToSchoolMap(leadsRows)
+  const dropped = buildDropAfterRequestMap(leadsRows)
 
   const monthDaySet = new Set(days)
   const totalLeads = uniqueLeads(
@@ -340,7 +339,7 @@ export function buildMarketingStats(
       NEW_REQUEST_STAGES.includes(r.stage) &&
       !isTestTitle(r.title)
     ),
-    toSchool,
+    dropped,
     true,
   ).length
   const totalSalesRows = uniqueDeals(dealsRows.filter(r =>
@@ -350,14 +349,14 @@ export function buildMarketingStats(
   ))
   const totalRevenue = totalSalesRows.reduce((s, r) => s + r.amount, 0)
 
-  const overallMilestones = buildMilestones(leadsRows, dealsRows, days, weeks, null, OVERALL_MILESTONES, toSchool)
+  const overallMilestones = buildMilestones(leadsRows, dealsRows, days, weeks, null, OVERALL_MILESTONES, dropped)
   const overallRevenue = buildRevenue(dealsRows, days, weeks, null)
   const overallSpend = buildSpend(null, days, weeks, spendMap, rateMap, overallMilestones[0], overallMilestones[2], overallMilestones[overallMilestones.length - 1], overallRevenue)
 
   const sourceStats: SourceData[] = sources.map(src => {
     const filter = makeSourceFilter(src)
     const list = getMilestonesForSource(src)
-    const milestones = buildMilestones(leadsRows, dealsRows, days, weeks, filter, list, toSchool)
+    const milestones = buildMilestones(leadsRows, dealsRows, days, weeks, filter, list, dropped)
     const revenue = buildRevenue(dealsRows, days, weeks, filter)
     const spend = buildSpend(src, days, weeks, spendMap, rateMap, milestones[0], milestones[2], milestones[milestones.length - 1], revenue)
     return { source: src, milestones, revenue, spend }
