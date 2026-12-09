@@ -36,6 +36,10 @@ const prevMonth = (mk: string) => {
   const [y, m] = mk.split('-').map(Number)
   return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`
 }
+const nextMonth = (mk: string) => {
+  const [y, m] = mk.split('-').map(Number)
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`
+}
 const cmpCard = (a: Card, b: Card) => a.at - b.at || (a.status < b.status ? -1 : a.status > b.status ? 1 : 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 const phonesOf = (list: unknown) =>
   (Array.isArray(list) ? list : []).map(p => norm((p as { VALUE?: unknown })?.VALUE)).filter(p => p.length === 10)
@@ -193,6 +197,7 @@ async function dashOf(mk: string): Promise<DashData | null> {
 export async function computeNewBase(mk: string, today = todayAlmaty()): Promise<NbData | null> {
   if (isDemo()) return null
   const pm = prevMonth(mk)
+  const nm = nextMonth(mk)
   const live = mk >= today.slice(0, 7)
   const roster = await getHunters()
   if (!roster.length) return null
@@ -200,7 +205,8 @@ export async function computeNewBase(mk: string, today = todayAlmaty()): Promise
   const shorts = new Set(shortOf.values())
 
   const [rawCalls, zapRaw, dash] = await Promise.all([
-    callsOf([pm, mk]),
+    // закрытому месяцу нужны и звонки следующего: дозвон там по тому же лиду идёт в месяц первого звонка
+    callsOf(live ? [pm, mk] : [pm, mk, nm]),
     sheetValuesFrom(SOB_SHEET, '⚙ Записи', 'A2:K', true),
     dashOf(mk),
   ])
@@ -208,12 +214,14 @@ export async function computeNewBase(mk: string, today = todayAlmaty()): Promise
   // исходящие звонки хантеров из состава
   type Call = { T: number; h: string; n: string; ok: boolean }
   const calls: Call[] = []
+  const nextCalls: Call[] = []
   for (const r of rawCalls) {
     const h = shortOf.get(String(r[5] ?? '').trim())
     if (!h || String(r[0]).trim() !== 'Исходящий') continue
     const n = norm(r[4])
     if (n.length !== 10) continue
-    calls.push({ T: serialMs(Number(r[2])), h, n, ok: String(r[1]).trim() === 'Отвечен' && Number(r[6] || 0) > 0 })
+    const c = { T: serialMs(Number(r[2])), h, n, ok: String(r[1]).trim() === 'Отвечен' && Number(r[6] || 0) > 0 }
+    if (ymOf(c.T) === nm) nextCalls.push(c); else calls.push(c)
   }
   const bycall = new Map<string, number[]>()
   for (const c of calls) bycall.set(c.n, [...(bycall.get(c.n) ?? []), c.T])
@@ -306,6 +314,21 @@ export async function computeNewBase(mk: string, today = todayAlmaty()): Promise
     const [, h, n] = parts(k)
     if (reached.has(k)) reached.add(key(pm, h, n))
     first.delete(k)
+  }
+  // то же правило вперёд: новый лид этого месяца, до которого хантер дозвонился уже в следующем месяце
+  // по тому же лиду, считается дозвонившимся здесь. Номера следующего месяца в расчёт больше не идут
+  const nextFirst = new Map<string, number>()
+  const nextOk = new Set<string>()
+  for (const c of nextCalls) {
+    const p = key(mk, c.h, c.n)
+    if (!first.has(p) || reached.has(p) || cls(p) !== 'new') continue
+    const was = nextFirst.get(p)
+    if (was === undefined || c.T < was) nextFirst.set(p, c.T)
+    if (c.ok) nextOk.add(p)
+  }
+  for (const [p, T] of nextFirst) {
+    const lp = latest(p)
+    if (nextOk.has(p) && lp && lp.id === cardAt(parts(p)[2], T)?.id) reached.add(p)
   }
 
   // записи: строка «⚙ Записи» без переносов, время — создание сделки
