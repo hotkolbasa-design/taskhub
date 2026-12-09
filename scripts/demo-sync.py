@@ -57,7 +57,7 @@ PROSTOY_MAX = 15  # минут без ввода: дольше — Мак, ск�
 # Порядок заливки: сначала то, на что ссылаются внешние ключи
 TABLITSY = ['profiles', 'projects', 'project_members', 'sprints', 'sprint_columns', 'tasks', 'comments',
             'task_activities', 'articles', 'article_reads', 'expense_requests', 'expense_request_comments',
-            'expense_request_activities', 'notifications', 'student_baseline', 'student_moves']
+            'expense_request_activities', 'notifications', 'student_baseline', 'student_moves', 'chat_complaints']
 
 OCHISTKA = """
 do $$ declare r record; begin
@@ -243,6 +243,9 @@ def peresobrat(env: dict):
         zalit(t, dannye[t], upsert=(t == 'profiles'))
     api.query(api.DEV_REF, f"select setval('public.expense_request_number_seq', {len(dannye['expense_requests'])})",
               write=True)
+    # id заявок «Чужие чаты» заданы явно (номер виден на экране) — счётчик за ними
+    api.query(api.DEV_REF, "select setval(pg_get_serial_sequence('public.chat_complaints', 'id'), "
+              f"{max([z['id'] for z in dannye['chat_complaints']] + [1])})", write=True)
     api.query(api.DEV_REF, TOLKO_CHTENIE, write=True)
 
     log('6/6 проверяю')

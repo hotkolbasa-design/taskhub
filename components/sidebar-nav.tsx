@@ -7,6 +7,7 @@ import { createClient } from '@/lib/supabase/client'
 import { createPortal } from 'react-dom'
 import { getNotifications, markAsRead, markAllAsRead, type AppNotification } from '@/app/(dashboard)/notifications/actions'
 import { getPendingUsersCount } from '@/app/(dashboard)/admin/actions'
+import { getNewComplaintsCount } from '@/app/(dashboard)/chaty/actions'
 import { canAccessCrm } from '@/lib/utils/crm-access'
 import ProfileModal from '@/components/profile-modal'
 import { t } from '@/lib/i18n'
@@ -129,6 +130,16 @@ const navItems = [
     ),
   },
   {
+    href: '/chaty',
+    label: t('Чужие чаты'),
+    icon: (
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+        <path d="M2.5 3.5h11a1 1 0 011 1v6a1 1 0 01-1 1H7l-3 2.5v-2.5H2.5a1 1 0 01-1-1v-6a1 1 0 011-1z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"/>
+        <path d="M6 6l4 3M10 6l-4 3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
+      </svg>
+    ),
+  },
+  {
     href: '/trash',
     label: t('Корзина'),
     icon: (
@@ -164,6 +175,7 @@ const TYPE_LABEL: Record<string, string> = {
   expense_paid:      t('Заявка оплачена'),
   article_published: t('Новая инструкция'),
   article_updated:   t('Инструкция обновилась'),
+  chat_complaint_resolved: t('Ответ по чужому чату'),
 }
 
 export default function SidebarNav({ profile, demo = false }: { profile: Profile | null; demo?: boolean }) {
@@ -200,7 +212,20 @@ export default function SidebarNav({ profile, demo = false }: { profile: Profile
     return () => { clearInterval(interval); window.removeEventListener('pending-users-changed', onChanged) }
   }, [isAdmin, loadPending])
 
-  useEffect(() => { loadPending() }, [pathname, loadPending])
+  // Новые заявки «Чужие чаты» — так же, как ожидающие пользователи; событие шлёт «Отдать на разбор»
+  const [complaintsCount, setComplaintsCount] = useState(0)
+  const loadComplaints = useCallback(async () => {
+    if (!isAdmin) return
+    try { setComplaintsCount(await getNewComplaintsCount()) } catch { /* ignore */ }
+  }, [isAdmin])
+  useEffect(() => {
+    if (!isAdmin) return
+    const interval = setInterval(loadComplaints, 30000)
+    const onChanged = () => loadComplaints()
+    window.addEventListener('chat-complaints-changed', onChanged)
+    return () => { clearInterval(interval); window.removeEventListener('chat-complaints-changed', onChanged) }
+  }, [isAdmin, loadComplaints])
+  useEffect(() => { loadPending(); loadComplaints() }, [pathname, loadPending, loadComplaints])
 
   const loadNotifications = useCallback(async () => {
     try {
@@ -250,6 +275,10 @@ export default function SidebarNav({ profile, demo = false }: { profile: Profile
     }
     if (n.expense_request_id) {
       router.push('/expenses')
+      return
+    }
+    if (n.type === 'chat_complaint_resolved') {
+      router.push('/chaty')
       return
     }
     if (n.task && n.task_id) {
@@ -322,6 +351,15 @@ export default function SidebarNav({ profile, demo = false }: { profile: Profile
             >
               {icon}
               {label}
+              {href === '/chaty' && complaintsCount > 0 && (
+                <span
+                  className="ml-auto flex items-center justify-center rounded-full text-white font-bold"
+                  style={{ background: 'var(--accent)', fontSize: 10, minWidth: 18, height: 18, padding: '0 5px', lineHeight: '18px' }}
+                  title={t('Новых заявок: {n}', { n: complaintsCount })}
+                >
+                  {complaintsCount > 99 ? '99+' : complaintsCount}
+                </span>
+              )}
               {href === '/admin' && pendingCount > 0 && (
                 <span
                   className="ml-auto flex items-center justify-center rounded-full text-white font-bold"
@@ -477,6 +515,14 @@ export default function SidebarNav({ profile, demo = false }: { profile: Profile
                     </div>
                     {n.task && (
                       <p className="text-xs truncate mt-0.5" style={{ color: 'var(--text2)' }}>{n.task.title}</p>
+                    )}
+                    {n.type === 'chat_complaint_resolved' && n.data && (
+                      <p className="text-xs truncate mt-0.5" style={{ color: 'var(--text2)' }}>
+                        {t('Заявка №{id}: {s}', {
+                          id: String(n.data.complaint_id ?? ''),
+                          s: n.data.status === 'fixed' ? t('исправлено') : t('нужно уточнить'),
+                        })}
+                      </p>
                     )}
                     {n.actor && (
                       <p className="text-xs mt-0.5" style={{ color: 'var(--text2)', opacity: 0.7 }}>

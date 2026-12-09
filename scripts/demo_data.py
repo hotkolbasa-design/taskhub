@@ -9,6 +9,8 @@
 
 Таблицы, которых здесь нет (call_reviews, script_suggestions, access_settings,
 app_settings), в демо остаются пустыми: это служебные данные Globalos.
+Заявки «Чужие чаты» (chat_complaints) — вымышленные: номера телефонов из несуществующего
+диапазона 555, имена клиентов придуманы.
 """
 
 import datetime as dt
@@ -290,7 +292,8 @@ def build(ids: dict[str, str], today: dt.date) -> dict[str, list[dict]]:
     out: dict[str, list[dict]] = {k: [] for k in (
         'profiles', 'projects', 'project_members', 'sprints', 'sprint_columns', 'tasks', 'comments',
         'task_activities', 'notifications', 'expense_requests', 'expense_request_comments',
-        'expense_request_activities', 'articles', 'article_reads', 'student_baseline', 'student_moves')}
+        'expense_request_activities', 'articles', 'article_reads', 'student_baseline', 'student_moves',
+        'chat_complaints')}
 
     rodilsya = [dt.date(1988, 3, 14), dt.date(1992, 7, 2), dt.date(1995, 11, 23), dt.date(1990, 1, 9),
                 dt.date(1997, 5, 30), dt.date(1993, 9, 17), dt.date(1985, 12, 5), dt.date(1999, 4, 21)]
@@ -624,5 +627,66 @@ def build(ids: dict[str, str], today: dt.date) -> dict[str, list[dict]]:
                     if propusk else None))
                 istoriya += 1
         den += dt.timedelta(days=1)
+
+    # «Чужие чаты»: сотрудникам приходят чаты чужих клиентов. Значения reason — данные (CHECK в базе),
+    # поэтому по-русски, как в бою; на экране их переводит t(). Свежие сверху, новые — за последние сутки
+    zhaloby = [
+        # (дней назад, час, мин, автор, телефон, подпись чата, причина, комментарий, статус, разбор)
+        (0, 11, 20, 'madina', '77015550142', 'Aruzhan Sadykova | Reg 7B', 'Клиент не мой',
+         'The parent asks about the schedule, I never called this family', 'new', None),
+        (0, 10, 5, 'timur', '77475550318', None, 'Чат должен быть у ментора',
+         'Asks about homework for grade 5\nStudent: Alikhan', 'new', None),
+        (1, 17, 40, 'ruslan', '77085550227', 'Mukhtarov family', 'Дубль чата', None, 'new', None),
+        (2, 15, 10, 'kamila', '77775550964', 'Dilnaz Omarova', 'Старый или отчисленный ученик',
+         'Withdrew in October, the chat still comes to me', 'queued',
+         dict(sees='Kamila Rakhimova, Ruslan Mukhamedov',
+              diagnosis='The deal is closed as withdrawn, but the contact is still assigned to the sales rep',
+              plan='Move the contact to the student success team and close the chat for sales')),
+        (3, 12, 0, 'zhanna', '77015550585', None, 'Другое',
+         'Two different parents write in one chat', 'queued', None),
+        (4, 9, 45, 'madina', '77055550731', 'Erkebulan | trial', 'Чат должен быть у ментора', None, 'fixed',
+         dict(sees='Madina Nurlanova',
+              diagnosis='After enrollment the deal stayed with the sales rep, the mentor was not added',
+              plan='Assign the mentor to the contact and the deal',
+              done='The mentor is now responsible; the chat is gone from the sales rep’s list',
+              answer='Fixed: the chat now goes to the student’s mentor.')),
+        (5, 16, 30, 'timur', '77015550409', None, 'Клиент не мой', 'Not my lead, never spoke to them', 'fixed',
+         dict(sees='Timur Bekov, Madina Nurlanova',
+              diagnosis='A duplicate contact with the same number belonged to another rep',
+              done='Merged the duplicate contacts, kept the original owner',
+              answer='Done — it was a duplicate contact. The chat stays with Madina.')),
+        (6, 11, 15, 'ruslan', '77785550112', 'Sultanova A.', 'Дубль чата', None, 'fixed',
+         dict(sees='Ruslan Mukhamedov',
+              diagnosis='Two contacts for one parent: the old one from last year',
+              done='Merged the contacts',
+              answer='Merged — you will see one chat now.')),
+        (8, 14, 50, 'kamila', '77475550876', None, 'Клиент не мой',
+         'Asks for a refund, I don’t know this family', 'rejected',
+         dict(sees='Kamila Rakhimova',
+              diagnosis='You signed this family in September — the deal is yours',
+              answer='This is your client: the deal from September is on you. Please reply to them.')),
+        (9, 10, 30, 'zhanna', '77015550650', 'Bekzat (math)', 'Старый или отчисленный ученик', None, 'fixed',
+         dict(sees='Zhanna Tuleuova, Ruslan Mukhamedov',
+              diagnosis='The student finished the course, the chat stayed open',
+              done='Closed the chat and archived the deal',
+              answer='Closed — the student finished the course.')),
+        (11, 13, 5, 'madina', '77085550399', None, 'Другое', 'The chat has no name, only a number', 'rejected',
+         dict(answer='A chat without a name is a new client who hasn’t been saved yet. It is yours to handle.')),
+    ]
+    kto = {p['key']: p for p in LYUDI}
+    zakryl = kto['demo']['name']
+    for n, (dni, h, mi, avtor, tel, chat, prichina, koment, status, razbor) in enumerate(reversed(zhaloby), 1):
+        den = today - dt.timedelta(days=dni)
+        sozdana = dt.datetime.fromisoformat(ts(den, h, mi))
+        r = razbor or {}
+        out['chat_complaints'].append(dict(
+            id=n, created_at=sozdana.isoformat(), author_id=ids[avtor], author_name=kto[avtor]['name'],
+            phone=tel, phone_raw=f'+{tel[0]} {tel[1:4]} {tel[4:7]} {tel[7:9]} {tel[9:]}', chat_name=chat,
+            reason=prichina, should_own=None, comment=koment, status=status,
+            queued_at=(sozdana + dt.timedelta(hours=2)).isoformat() if status != 'new' else None,
+            sees=r.get('sees'), diagnosis=r.get('diagnosis'), plan=r.get('plan'), done=r.get('done'),
+            answer=r.get('answer'),
+            resolved_at=(sozdana + dt.timedelta(hours=26)).isoformat() if status in ('fixed', 'rejected') else None,
+            resolved_by=zakryl if status in ('fixed', 'rejected') else None))
 
     return out

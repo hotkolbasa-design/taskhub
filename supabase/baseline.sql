@@ -1,4 +1,4 @@
--- Полная схема TaskHub, снятая с базы zsmhyuvxldwedshjmvjg 24.10.2026.
+-- Полная схема TaskHub, снятая с базы zsmhyuvxldwedshjmvjg 09.12.2026.
 --
 -- Применяется целиком и повторно: supabase db query --linked -f supabase/baseline.sql
 -- Пересобирается скриптом scripts/dump-schema.py после изменений схемы в проде.
@@ -14,14 +14,15 @@ create extension if not exists pgcrypto with schema extensions;
 create extension if not exists supabase_vault with schema vault;
 
 -- ======================================================================
--- ПОСЛЕДОВАТЕЛЬНОСТИ — на них ссылаются значения по умолчанию, поэтому идут до таблиц (2)
+-- ПОСЛЕДОВАТЕЛЬНОСТИ — на них ссылаются значения по умолчанию, поэтому идут до таблиц (3)
 -- ======================================================================
 
+create sequence if not exists public.chat_complaints_id_seq as bigint increment by 1 minvalue 1 maxvalue 9223372036854775807 start with 1 no cycle;
 create sequence if not exists public.script_suggestions_id_seq as bigint increment by 1 minvalue 1 maxvalue 9223372036854775807 start with 1 no cycle;
 create sequence if not exists public.expense_request_number_seq as bigint increment by 1 minvalue 1 maxvalue 9223372036854775807 start with 1 no cycle;
 
 -- ======================================================================
--- ТАБЛИЦЫ (21)
+-- ТАБЛИЦЫ (22)
 -- ======================================================================
 
 create table if not exists public.access_settings (
@@ -63,6 +64,27 @@ create table if not exists public.call_reviews (
   review jsonb not null,
   model text not null,
   created_at timestamp with time zone default now() not null
+);
+create table if not exists public.chat_complaints (
+  id bigint default nextval('chat_complaints_id_seq'::regclass) not null,
+  created_at timestamp with time zone default now() not null,
+  author_id uuid,
+  author_name text not null,
+  phone text not null,
+  phone_raw text,
+  chat_name text,
+  reason text not null,
+  should_own text,
+  comment text,
+  status text default 'new'::text not null,
+  queued_at timestamp with time zone,
+  sees text,
+  diagnosis text,
+  plan text,
+  done text,
+  answer text,
+  resolved_at timestamp with time zone,
+  resolved_by text
 );
 create table if not exists public.comments (
   id uuid default extensions.uuid_generate_v4() not null,
@@ -264,7 +286,7 @@ create table if not exists public.tasks (
 );
 
 -- ======================================================================
--- ПЕРВИЧНЫЕ КЛЮЧИ И УНИКАЛЬНОСТЬ (27)
+-- ПЕРВИЧНЫЕ КЛЮЧИ И УНИКАЛЬНОСТЬ (28)
 -- ======================================================================
 
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'access_settings_pkey') then alter table public.access_settings add constraint access_settings_pkey PRIMARY KEY (id); end if; end $$;
@@ -274,6 +296,7 @@ do $$ begin if not exists (select 1 from pg_constraint where conname = 'article_
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'article_reads_pkey') then alter table public.article_reads add constraint article_reads_pkey PRIMARY KEY (id); end if; end $$;
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'articles_pkey') then alter table public.articles add constraint articles_pkey PRIMARY KEY (id); end if; end $$;
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'call_reviews_pkey') then alter table public.call_reviews add constraint call_reviews_pkey PRIMARY KEY (call_id); end if; end $$;
+do $$ begin if not exists (select 1 from pg_constraint where conname = 'chat_complaints_pkey') then alter table public.chat_complaints add constraint chat_complaints_pkey PRIMARY KEY (id); end if; end $$;
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'comments_pkey') then alter table public.comments add constraint comments_pkey PRIMARY KEY (id); end if; end $$;
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'expense_request_activities_pkey') then alter table public.expense_request_activities add constraint expense_request_activities_pkey PRIMARY KEY (id); end if; end $$;
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'expense_request_comments_pkey') then alter table public.expense_request_comments add constraint expense_request_comments_pkey PRIMARY KEY (id); end if; end $$;
@@ -296,10 +319,13 @@ do $$ begin if not exists (select 1 from pg_constraint where conname = 'task_his
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'tasks_pkey') then alter table public.tasks add constraint tasks_pkey PRIMARY KEY (id); end if; end $$;
 
 -- ======================================================================
--- ПРОВЕРОЧНЫЕ ОГРАНИЧЕНИЯ (16)
+-- ПРОВЕРОЧНЫЕ ОГРАНИЧЕНИЯ (19)
 -- ======================================================================
 
-do $$ begin if not exists (select 1 from pg_constraint where conname = 'notifications_type_check') then alter table public.notifications add constraint notifications_type_check CHECK ((type = ANY (ARRAY['task_assigned'::text, 'assignee_changed'::text, 'creator_changed'::text, 'status_changed'::text, 'comment_added'::text, 'deadline_soon'::text, 'deadline_overdue'::text, 'expense_submitted'::text, 'expense_decided'::text, 'expense_comment'::text, 'expense_paid'::text, 'article_published'::text, 'article_updated'::text]))); end if; end $$;
+do $$ begin if not exists (select 1 from pg_constraint where conname = 'chat_complaints_phone_check') then alter table public.chat_complaints add constraint chat_complaints_phone_check CHECK ((phone ~ '^7[0-9]{10}$'::text)); end if; end $$;
+do $$ begin if not exists (select 1 from pg_constraint where conname = 'chat_complaints_reason_check') then alter table public.chat_complaints add constraint chat_complaints_reason_check CHECK ((reason = ANY (ARRAY['Клиент не мой'::text, 'Чат должен быть у ментора'::text, 'Старый или отчисленный ученик'::text, 'Дубль чата'::text, 'Другое'::text]))); end if; end $$;
+do $$ begin if not exists (select 1 from pg_constraint where conname = 'chat_complaints_status_check') then alter table public.chat_complaints add constraint chat_complaints_status_check CHECK ((status = ANY (ARRAY['new'::text, 'queued'::text, 'fixed'::text, 'rejected'::text]))); end if; end $$;
+do $$ begin if not exists (select 1 from pg_constraint where conname = 'notifications_type_check') then alter table public.notifications add constraint notifications_type_check CHECK ((type = ANY (ARRAY['task_assigned'::text, 'assignee_changed'::text, 'creator_changed'::text, 'status_changed'::text, 'comment_added'::text, 'deadline_soon'::text, 'deadline_overdue'::text, 'expense_submitted'::text, 'expense_decided'::text, 'expense_comment'::text, 'expense_paid'::text, 'article_published'::text, 'article_updated'::text, 'chat_complaint_resolved'::text]))); end if; end $$;
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'profiles_role_check') then alter table public.profiles add constraint profiles_role_check CHECK ((role = ANY (ARRAY['admin'::text, 'employee'::text]))); end if; end $$;
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'profiles_status_check') then alter table public.profiles add constraint profiles_status_check CHECK ((status = ANY (ARRAY['active'::text, 'inactive'::text, 'pending'::text]))); end if; end $$;
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'project_members_role_check') then alter table public.project_members add constraint project_members_role_check CHECK ((role = ANY (ARRAY['owner'::text, 'manager'::text, 'member'::text, 'viewer'::text]))); end if; end $$;
@@ -317,7 +343,7 @@ do $$ begin if not exists (select 1 from pg_constraint where conname = 'tasks_ty
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'tasks_workflow_status_check') then alter table public.tasks add constraint tasks_workflow_status_check CHECK ((workflow_status = ANY (ARRAY['new'::text, 'in_progress'::text, 'review'::text, 'done'::text, 'cancelled'::text]))); end if; end $$;
 
 -- ======================================================================
--- ВНЕШНИЕ КЛЮЧИ — только после первичных, иначе ссылаться не на что (39)
+-- ВНЕШНИЕ КЛЮЧИ — только после первичных, иначе ссылаться не на что (40)
 -- ======================================================================
 
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'access_settings_user_id_fkey') then alter table public.access_settings add constraint access_settings_user_id_fkey FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE; end if; end $$;
@@ -325,6 +351,7 @@ do $$ begin if not exists (select 1 from pg_constraint where conname = 'article_
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'article_reads_user_id_fkey') then alter table public.article_reads add constraint article_reads_user_id_fkey FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE; end if; end $$;
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'articles_author_id_fkey') then alter table public.articles add constraint articles_author_id_fkey FOREIGN KEY (author_id) REFERENCES profiles(id) ON DELETE SET NULL; end if; end $$;
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'articles_published_by_fkey') then alter table public.articles add constraint articles_published_by_fkey FOREIGN KEY (published_by) REFERENCES profiles(id) ON DELETE SET NULL; end if; end $$;
+do $$ begin if not exists (select 1 from pg_constraint where conname = 'chat_complaints_author_id_fkey') then alter table public.chat_complaints add constraint chat_complaints_author_id_fkey FOREIGN KEY (author_id) REFERENCES profiles(id) ON DELETE SET NULL; end if; end $$;
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'comments_author_id_fkey') then alter table public.comments add constraint comments_author_id_fkey FOREIGN KEY (author_id) REFERENCES profiles(id) ON DELETE CASCADE; end if; end $$;
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'comments_task_id_fkey') then alter table public.comments add constraint comments_task_id_fkey FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE; end if; end $$;
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'expense_request_activities_actor_id_fkey') then alter table public.expense_request_activities add constraint expense_request_activities_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES auth.users(id) ON DELETE SET NULL; end if; end $$;
@@ -361,13 +388,15 @@ do $$ begin if not exists (select 1 from pg_constraint where conname = 'tasks_pr
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'tasks_sprint_id_fkey') then alter table public.tasks add constraint tasks_sprint_id_fkey FOREIGN KEY (sprint_id) REFERENCES sprints(id) ON DELETE SET NULL; end if; end $$;
 
 -- ======================================================================
--- ИНДЕКСЫ (30)
+-- ИНДЕКСЫ (32)
 -- ======================================================================
 
 CREATE INDEX IF NOT EXISTS article_reads_article_idx ON public.article_reads USING btree (article_id);
 CREATE INDEX IF NOT EXISTS article_reads_user_idx ON public.article_reads USING btree (user_id);
 CREATE INDEX IF NOT EXISTS articles_author_idx ON public.articles USING btree (author_id);
 CREATE INDEX IF NOT EXISTS articles_status_idx ON public.articles USING btree (status, category);
+CREATE INDEX IF NOT EXISTS chat_complaints_author_idx ON public.chat_complaints USING btree (author_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS chat_complaints_status_idx ON public.chat_complaints USING btree (status, created_at DESC);
 CREATE INDEX IF NOT EXISTS expense_request_activities_request_idx ON public.expense_request_activities USING btree (request_id, created_at);
 CREATE INDEX IF NOT EXISTS expense_request_comments_request_idx ON public.expense_request_comments USING btree (request_id, created_at);
 CREATE INDEX IF NOT EXISTS expense_requests_created_idx ON public.expense_requests USING btree (created_at DESC);
@@ -396,7 +425,7 @@ CREATE INDEX IF NOT EXISTS task_activities_created_at_idx ON public.task_activit
 CREATE INDEX IF NOT EXISTS task_activities_task_id_idx ON public.task_activities USING btree (task_id);
 
 -- ======================================================================
--- ФУНКЦИИ (8)
+-- ФУНКЦИИ (10)
 -- ======================================================================
 
 CREATE OR REPLACE FUNCTION public.can_approve_expenses(uid uuid)
@@ -436,6 +465,34 @@ AS $function$
     false
   )
 $function$
+;
+CREATE OR REPLACE FUNCTION public.chat_complaints_notify()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+begin
+  if new.author_id is not null and new.status in ('fixed', 'rejected')
+     and new.status is distinct from old.status then
+    insert into notifications (user_id, type, data)
+    values (new.author_id, 'chat_complaint_resolved',
+            jsonb_build_object('complaint_id', new.id, 'status', new.status));
+  end if;
+  return new;
+end $function$
+;
+CREATE OR REPLACE FUNCTION public.chat_complaints_stamp()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO 'public'
+AS $function$
+begin
+  if new.status = 'queued' and new.queued_at is null then new.queued_at := now(); end if;
+  if new.status in ('fixed', 'rejected') and new.resolved_at is null then new.resolved_at := now(); end if;
+  if new.status in ('new', 'queued') then new.resolved_at := null; end if;
+  return new;
+end $function$
 ;
 CREATE OR REPLACE FUNCTION public.handle_new_user()
  RETURNS trigger
@@ -497,18 +554,22 @@ $function$
 ;
 
 -- ======================================================================
--- ТРИГГЕРЫ (3)
+-- ТРИГГЕРЫ (5)
 -- ======================================================================
 
 drop trigger if exists articles_updated_at on public.articles;
 CREATE TRIGGER articles_updated_at BEFORE UPDATE ON public.articles FOR EACH ROW EXECUTE FUNCTION update_updated_at();
+drop trigger if exists chat_complaints_notify on public.chat_complaints;
+CREATE TRIGGER chat_complaints_notify AFTER UPDATE OF status ON public.chat_complaints FOR EACH ROW EXECUTE FUNCTION chat_complaints_notify();
+drop trigger if exists chat_complaints_stamp on public.chat_complaints;
+CREATE TRIGGER chat_complaints_stamp BEFORE UPDATE OF status ON public.chat_complaints FOR EACH ROW EXECUTE FUNCTION chat_complaints_stamp();
 drop trigger if exists expense_requests_updated_at on public.expense_requests;
 CREATE TRIGGER expense_requests_updated_at BEFORE UPDATE ON public.expense_requests FOR EACH ROW EXECUTE FUNCTION update_updated_at();
 drop trigger if exists tasks_updated_at on public.tasks;
 CREATE TRIGGER tasks_updated_at BEFORE UPDATE ON public.tasks FOR EACH ROW EXECUTE FUNCTION update_updated_at();
 
 -- ======================================================================
--- ВКЛЮЧЕНИЕ ROW LEVEL SECURITY (21)
+-- ВКЛЮЧЕНИЕ ROW LEVEL SECURITY (22)
 -- ======================================================================
 
 alter table public.access_settings enable row level security;
@@ -516,6 +577,7 @@ alter table public.app_settings enable row level security;
 alter table public.article_reads enable row level security;
 alter table public.articles enable row level security;
 alter table public.call_reviews enable row level security;
+alter table public.chat_complaints enable row level security;
 alter table public.comments enable row level security;
 alter table public.expense_request_activities enable row level security;
 alter table public.expense_request_comments enable row level security;
@@ -534,7 +596,7 @@ alter table public.task_history enable row level security;
 alter table public.tasks enable row level security;
 
 -- ======================================================================
--- ПОЛИТИКИ ДОСТУПА (45)
+-- ПОЛИТИКИ ДОСТУПА (46)
 -- ======================================================================
 
 drop policy if exists access_all on public.access_settings;
@@ -551,6 +613,8 @@ drop policy if exists articles_select on public.articles;
 create policy articles_select on public.articles as PERMISSIVE for SELECT to public using (((status = 'published'::text) OR (author_id = auth.uid()) OR is_admin(auth.uid())));
 drop policy if exists articles_update on public.articles;
 create policy articles_update on public.articles as PERMISSIVE for UPDATE to public using ((((author_id = auth.uid()) AND (status <> 'published'::text)) OR is_admin(auth.uid())));
+drop policy if exists chat_complaints_select on public.chat_complaints;
+create policy chat_complaints_select on public.chat_complaints as PERMISSIVE for SELECT to public using (((author_id = auth.uid()) OR is_admin(auth.uid())));
 drop policy if exists "auth users can read comments" on public.comments;
 create policy "auth users can read comments" on public.comments as PERMISSIVE for SELECT to public using ((auth.uid() IS NOT NULL));
 drop policy if exists comments_delete on public.comments;
@@ -665,7 +729,7 @@ create policy tasks_update on public.tasks as PERMISSIVE for UPDATE to public us
   WHERE ((project_members.project_id = tasks.project_id) AND (project_members.user_id = auth.uid())))));
 
 -- ======================================================================
--- ПРАВА ДЛЯ РОЛЕЙ anon, authenticated, service_role (63)
+-- ПРАВА ДЛЯ РОЛЕЙ anon, authenticated, service_role (66)
 -- ======================================================================
 
 grant DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE on public.access_settings to anon;
@@ -683,6 +747,9 @@ grant DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE on
 grant DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE on public.call_reviews to anon;
 grant DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE on public.call_reviews to authenticated;
 grant DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE on public.call_reviews to service_role;
+grant DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE on public.chat_complaints to anon;
+grant DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE on public.chat_complaints to authenticated;
+grant DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE on public.chat_complaints to service_role;
 grant DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE on public.comments to anon;
 grant DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE on public.comments to authenticated;
 grant DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE on public.comments to service_role;

@@ -14,6 +14,8 @@ export type NotificationType =
   | 'expense_paid'
   | 'article_published'
   | 'article_updated'
+  // создаёт триггер базы chat_complaints_notify, не код приложения: заявки закрывает и разбор напрямую
+  | 'chat_complaint_resolved'
 
 export interface NotificationPayload {
   user_id: string
