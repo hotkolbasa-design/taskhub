@@ -70,6 +70,21 @@ function requestCounts(r: SheetRow, verdicts: RequestVerdicts): boolean {
   return !r.prevStage && young
 }
 
+/**
+ * Засчитана ли заявка: вход из начала воронки (requestCounts) и лид не увели после неё
+ * в «Перенести в зачисление». Одно правило на «Маркетинг», «Хантеров» и «Воронки»
+ */
+export function isCountedRequest(r: SheetRow, dropped: Map<string, number>, verdicts: RequestVerdicts): boolean {
+  if (!requestCounts(r, verdicts)) return false
+  const movedAt = dropped.get(r.id)
+  return movedAt === undefined || movedAt < r.ts
+}
+
+// Фильтр для «Воронок»: стадии «Новой заявки» считаются по правилу заявки, остальные — как есть
+export function requestStageFilter(dropped: Map<string, number>, verdicts: RequestVerdicts) {
+  return (stage: string, r: SheetRow) => !NEW_REQUEST_STAGES.includes(stage) || isCountedRequest(r, dropped, verdicts)
+}
+
 // Лиды с «Новой заявкой» в месяце — их и проверяет request-check.ts
 export function requestLeadIds(leadsRows: SheetRow[], days: string[]): string[] {
   const daySet = new Set(days)
@@ -126,11 +141,7 @@ function uniqueLeads(rows: SheetRow[], dropped: Map<string, number>, verdicts: R
   }
 
   const kept = verdicts
-    ? [...firstByLead.values()].filter(r => {
-        if (!requestCounts(r, verdicts)) return false
-        const movedAt = dropped.get(r.id)
-        return movedAt === undefined || movedAt < r.ts
-      })
+    ? [...firstByLead.values()].filter(r => isCountedRequest(r, dropped, verdicts))
     : [...firstByLead.values()]
 
   return [...kept, ...withoutId]

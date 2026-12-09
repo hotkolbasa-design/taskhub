@@ -54,19 +54,27 @@ function firstEntries(rows: SheetRow[], monthDays: Set<string>): SheetRow[] {
   return [...first.values(), ...withoutId]
 }
 
+/**
+ * keep — отбор после первого входа. Им «Лиды» считают «Новую заявку» по правилу «Маркетинга»
+ * (requestStageFilter): без него сюда попадали возвраты из «Базы» и ушедшие в «Перенести
+ * в зачисление», и одна мера в двух разделах расходилась
+ */
 export function buildPipelineStats(
   name: string,
   stages: string[],
   rows: SheetRow[],
   days: string[],
   weeks: string[][],
-  pipelineFilter: (r: SheetRow) => boolean
+  pipelineFilter: (r: SheetRow) => boolean,
+  keep?: (stage: string, r: SheetRow) => boolean,
 ): PipelineStat {
   const monthDays = new Set(days)
   const stageStats: MilestoneStat[] = stages.map(stageName => {
-    const matching = firstEntries(rows.filter(r =>
+    let matching = firstEntries(rows.filter(r =>
       r.stage === stageName && pipelineFilter(r) && !isTestTitle(r.title)
     ), monthDays)
+    // строки без ссылки на карточку не опознать — идут как есть, как в «Маркетинге»
+    if (keep) matching = matching.filter(r => !r.id || keep(stageName, r))
     const dayValues = days.map(d => countOnDay(matching, d))
     const weekValues = weeks.map(w => sumForWeek(matching, w))
     const total = dayValues.reduce((a, b) => a + b, 0)

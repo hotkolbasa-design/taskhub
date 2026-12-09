@@ -1,7 +1,7 @@
 import { unstable_cache } from 'next/cache'
 import { readSheetRows } from './read-sheet'
 import { loadPipelineDefinitions, buildPipelineStats } from './pipelines'
-import { buildMarketingStats, buildHunterStats, buildDropAfterRequestMap, requestLeadIds } from './marketing'
+import { buildMarketingStats, buildHunterStats, buildDropAfterRequestMap, requestLeadIds, requestStageFilter } from './marketing'
 import { loadRequestVerdicts } from './request-check'
 import { readSpendMap, readRateMap } from './spend'
 import { getMergedGroups, getMonthPlans, getHunters } from './settings'
@@ -80,17 +80,20 @@ export async function computeDashboardData(monthKey: string): Promise<DashData> 
     }
   }
 
+  // Какие входы в «Новую заявку» — настоящие заявки: проверка по истории стадий Битрикса.
+  // Правило одно для «Воронок», «Маркетинга» и «Хантеров»
+  const verdicts = await loadRequestVerdicts(monthKey, requestLeadIds(leadsRows, days))
+  const dropped = buildDropAfterRequestMap(leadsRows)
+
   const pipelines = [
-    buildPipelineStats('Лиды', pipelineDefs.leadStages, leadsRows, days, weeks, () => true),
+    buildPipelineStats('Лиды', pipelineDefs.leadStages, leadsRows, days, weeks, () => true, requestStageFilter(dropped, verdicts)),
     ...pipelineDefs.dealPipelines.map(dp =>
       buildPipelineStats(dp.name, dp.stages, dealsRows, days, weeks, r => r.pipeline === dp.name)
     ),
   ]
 
-  // Какие входы в «Новую заявку» — настоящие заявки: проверка по истории стадий Битрикса
-  const verdicts = await loadRequestVerdicts(monthKey, requestLeadIds(leadsRows, days))
   const marketing = buildMarketingStats(leadsRows, dealsRows, days, weeks, spendMap, rateMap, groups, verdicts)
-  const hunters = buildHunterStats(leadsRows, dealsRows, days, weeks, hunterList, buildDropAfterRequestMap(leadsRows), verdicts)
+  const hunters = buildHunterStats(leadsRows, dealsRows, days, weeks, hunterList, dropped, verdicts)
 
   return {
     monthKey,
