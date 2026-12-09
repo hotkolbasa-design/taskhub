@@ -62,8 +62,8 @@ export const crm: Record<string, string> = {
   // таблицы воронок и маркетинга
   'crm|неделя': 'week',
   'crm|Итог': 'Total',
-  'Уникальные лиды, а не события: повторный заход одного лида не удваивает цифру. Заявка — только вход из начала воронки: новая карточка, «Новое обращение», «Новый лид». Не считаются возврат из «Базы» и других статусов, новая карточка от звонка хантера по старой карточке из «Базы» и лиды, которых после заявки увели в «Перенести в зачисление» или «Дубль».':
-    "Unique leads, not events: a returning lead isn't counted twice. Only entries from the top of the funnel count: a new card, “New inquiry”, “New lead”. Not counted: returns from “Base” and other statuses, a new card created by a hunter's call on an old card from “Base”, and leads moved to “Moved to enrollment” or “Duplicate” after coming in.",
+  'Уникальные лиды, а не события: повторный заход одного лида не удваивает цифру. Заявка — только вход из начала воронки: новая карточка, «Новое обращение», «Новый лид». Не считаются возврат из «Базы» и других статусов, новая карточка от звонка хантера по старой карточке из «Базы» и лиды, которых после заявки увели в «Перенести в зачисление».':
+    "Unique leads, not events: a returning lead isn't counted twice. Only entries from the top of the funnel count: a new card, “New inquiry”, “New lead”. Not counted: returns from “Base” and other statuses, a new card created by a hunter's call on an old card from “Base”, and leads moved to “Moved to enrollment” after coming in.",
   'Уникальные лиды, а не события: повторный заход одного лида не удваивает цифру.':
     "Unique leads, not events: a returning lead isn't counted twice.",
   'Маркетинговые расходы': 'Marketing spend',
