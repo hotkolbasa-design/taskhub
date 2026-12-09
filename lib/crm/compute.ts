@@ -1,7 +1,8 @@
 import { unstable_cache } from 'next/cache'
 import { readSheetRows } from './read-sheet'
 import { loadPipelineDefinitions, buildPipelineStats } from './pipelines'
-import { buildMarketingStats, buildHunterStats, buildDropAfterRequestMap } from './marketing'
+import { buildMarketingStats, buildHunterStats, buildDropAfterRequestMap, requestLeadIds } from './marketing'
+import { loadRequestVerdicts } from './request-check'
 import { readSpendMap, readRateMap } from './spend'
 import { getMergedGroups, getMonthPlans, getHunters } from './settings'
 import { DEFAULT_PLAN } from './plan'
@@ -86,8 +87,10 @@ export async function computeDashboardData(monthKey: string): Promise<DashData> 
     ),
   ]
 
-  const marketing = buildMarketingStats(leadsRows, dealsRows, days, weeks, spendMap, rateMap, groups)
-  const hunters = buildHunterStats(leadsRows, dealsRows, days, weeks, hunterList, buildDropAfterRequestMap(leadsRows))
+  // Какие входы в «Новую заявку» — настоящие заявки: проверка по истории стадий Битрикса
+  const verdicts = await loadRequestVerdicts(monthKey, requestLeadIds(leadsRows, days))
+  const marketing = buildMarketingStats(leadsRows, dealsRows, days, weeks, spendMap, rateMap, groups, verdicts)
+  const hunters = buildHunterStats(leadsRows, dealsRows, days, weeks, hunterList, buildDropAfterRequestMap(leadsRows), verdicts)
 
   return {
     monthKey,

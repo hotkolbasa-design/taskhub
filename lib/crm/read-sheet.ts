@@ -2,7 +2,7 @@ import { sheetValues } from './sheets'
 import { serialToDateKey, dateKeyToSerial, entityIdFromLink, stripPipeline } from './utils'
 import type { SheetRow } from './types'
 
-// Columns: A=Date, B=Link, C=Title, D=Stage, E=Pipeline, ..., H=Amount, ..., L=Source, ..., N=Tags
+// Columns: A=Date, B=Link, C=Title, D=Stage, E=Pipeline, F=Previous stage, H=Amount, I=Responsible, K=Created, L=Source, N=Tags
 export async function readSheetRows(sheetName: string): Promise<SheetRow[]> {
   let values: (string | number | boolean)[][] = []
   try {
@@ -47,6 +47,8 @@ export async function readSheetRows(sheetName: string): Promise<SheetRow[]> {
       responsible: String(row[8] ?? '').trim(),
       source: String(row[11] ?? '').trim(),
       tags: String(row[13] ?? ''),
+      prevStage: String(row[5] ?? '').trim(),
+      created: typeof row[10] === 'number' ? row[10] : 0,
     })
   }
   return rows

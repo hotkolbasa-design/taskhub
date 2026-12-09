@@ -79,6 +79,42 @@ export async function bitrix<T>(method: string, params: Record<string, string>):
   return body as T
 }
 
+export type BatchCmd = [method: string, params: Record<string, unknown>]
+
+// Вложенные параметры Битрикс принимает только в виде filter[OWNER_ID][0]=…
+function bitrixQuery(params: Record<string, unknown>): string {
+  const out = new URLSearchParams()
+  const walk = (key: string, v: unknown) => {
+    if (Array.isArray(v)) v.forEach((x, i) => walk(`${key}[${i}]`, x))
+    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(`${key}[${k}]`, x)
+    else if (v !== undefined && v !== null) out.append(key, String(v))
+  }
+  for (const [k, v] of Object.entries(params)) walk(k, v)
+  return out.toString()
+}
+
+/**
+ * Пакетный запрос: до 50 команд за одно обращение, больше — режется на части.
+ * Упавшая команда не роняет остальные: её ключа просто нет в ответе.
+ * Ключи команд — не числа, иначе Битрикс вернёт массив вместо объекта.
+ */
+export async function bitrixBatch(cmds: Record<string, BatchCmd>): Promise<Record<string, unknown>> {
+  const base = await webhookBase()
+  const entries = Object.entries(cmds)
+  const out: Record<string, unknown> = {}
+  for (let i = 0; i < entries.length; i += 50) {
+    const body = new URLSearchParams({ halt: '0' })
+    for (const [key, [method, params]] of entries.slice(i, i + 50)) body.append(`cmd[${key}]`, `${method}?${bitrixQuery(params)}`)
+    const res = await fetch(`${base}/batch.json`, { method: 'POST', body, cache: 'no-store' })
+    const json = await res.json()
+    if (json.error) throw new Error(`batch: ${json.error_description ?? json.error}`)
+    const errors = json.result?.result_error
+    if (errors && Object.keys(errors).length) console.error('bitrix batch:', JSON.stringify(errors).slice(0, 500))
+    Object.assign(out, json.result?.result ?? {})
+  }
+  return out
+}
+
 type HistoryItem = { ID: number; OWNER_ID: number; CREATED_TIME: string; STAGE_ID: string }
 
 async function stageHistory(stageId: string, fromIso: string): Promise<HistoryItem[]> {

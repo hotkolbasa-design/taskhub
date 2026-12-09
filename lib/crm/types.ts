@@ -9,7 +9,12 @@ export type SheetRow = {
   responsible: string   // колонка «Ответственный» — по ней считается работа хантеров
   source: string
   tags: string
+  prevStage: string     // F «Предыдущий статус» — только лист «Лиды», заполнен ненадёжно
+  created: number       // K «Дата создания» карточки (serial), 0 — нет
 }
+
+// id лида ("lead-123") → засчитан ли его первый вход в «Новую заявку» месяца (lib/crm/request-check.ts)
+export type RequestVerdicts = Map<string, boolean>
 
 export type ValuesSet = {
   dayValues: number[]

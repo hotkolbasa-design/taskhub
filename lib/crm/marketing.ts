@@ -1,4 +1,4 @@
-import type { SheetRow, Hunter, HunterStat, MilestoneDef, MilestoneStat, ValuesSet, SpendMetrics, SourceData, GroupSourceData, MergedGroup, SpendMap, RateMap } from './types'
+import type { SheetRow, Hunter, HunterStat, MilestoneDef, MilestoneStat, ValuesSet, SpendMetrics, SourceData, GroupSourceData, MergedGroup, SpendMap, RateMap, RequestVerdicts } from './types'
 import { isTestTitle, safeDiv } from './utils'
 
 const MARKETING_MILESTONES: MilestoneDef[] = [
@@ -48,9 +48,35 @@ const REVENUE_PIPELINE = 'Продажи'
 const NEW_REQUEST_STAGES = ['Новая заявка (WhatsApp)', 'Новая заявка (Instagram)']
 // Стадии, уход в которые ПОСЛЕ «Новой заявки» снимает лид с заявок:
 // «Перенести в зачисление» — звонок показал, что человек уже учится у нас;
-// «Дубль» — карточка не новый человек: повтор, ответ на обзвон старой базы через WhatsApp
-// (Wazzup заводит лид на ответ клиента, и он проходит «Новую заявку»), номер уже в CRM
+// «Дубль» — карточка не новый человек: повтор, номер уже в CRM
 const DROP_AFTER_REQUEST_STAGES = ['Перенести в зачисление', 'Дубль']
+
+// Начало воронки — вход отсюда в «Новую заявку» и есть заявка. Это запасное правило по листу,
+// пока лид не проверен по истории Битрикса (request-check.ts): там тот же список по кодам стадий
+const FROM_START_STAGES = ['Новое обращение', 'Новый лид', ...NEW_REQUEST_STAGES]
+const INSTA_NO_PHONE = 'Инста Нет номера'
+
+/**
+ * Засчитан ли вход в «Новую заявку». Вердикт Битрикса главнее листа: «Предыдущий статус» в листе
+ * заполнен неполно, а возврат из «Базы» приходит с пустым. Такой возврат выдаёт возраст карточки:
+ * новая заявка — карточка не старше суток.
+ */
+function requestCounts(r: SheetRow, verdicts: RequestVerdicts): boolean {
+  const v = verdicts.get(r.id)
+  if (v !== undefined) return v
+  if (FROM_START_STAGES.includes(r.prevStage)) return true
+  const young = !r.created || r.ts - r.created <= 1
+  if (r.prevStage === INSTA_NO_PHONE) return young
+  return !r.prevStage && young
+}
+
+// Лиды с «Новой заявкой» в месяце — их и проверяет request-check.ts
+export function requestLeadIds(leadsRows: SheetRow[], days: string[]): string[] {
+  const daySet = new Set(days)
+  return [...new Set(leadsRows
+    .filter(r => r.id.startsWith('lead-') && daySet.has(r.dateKey) && NEW_REQUEST_STAGES.includes(r.stage) && !isTestTitle(r.title))
+    .map(r => r.id))]
+}
 
 // Последняя такая отметка по каждому лиду
 export function buildDropAfterRequestMap(leadsRows: SheetRow[]): Map<string, number> {
@@ -63,14 +89,6 @@ export function buildDropAfterRequestMap(leadsRows: SheetRow[]): Map<string, num
   return latest
 }
 
-/**
- * Лист «Лиды» — журнал событий, одна карточка проходит стадию по несколько раз
- * (из «Новое обращение» лид уезжает в «Новая заявка» автоматически, и так по кругу).
- * Оставляем одно событие на карточку — самое раннее, за его днём лид и числится.
- * Для «Новой заявки» вдобавок убираем тех, кого ПОСЛЕ неё увели в «Перенести в зачисление»
- * или «Дубль»: заявка засчиталась авансом, а потом выяснилось, что человек не новый.
- * Отметка до заявки не в счёт — такого лида вернули в работу, и он честно новый.
- */
 /**
  * Лист «Сделки» — лог событий, а не список сделок: одна карточка даёт строку на
  * каждое изменение стадии. Предоплату, например, отмечают в воронке «Собеседование»,
@@ -88,7 +106,16 @@ function uniqueDeals(rows: SheetRow[]): SheetRow[] {
   return [...first.values(), ...withoutId]
 }
 
-function uniqueLeads(rows: SheetRow[], dropped: Map<string, number>, dropAfterRequest: boolean): SheetRow[] {
+/**
+ * Лист «Лиды» — журнал событий, одна карточка проходит стадию по несколько раз
+ * (из «Новое обращение» лид уезжает в «Новая заявка» автоматически, и так по кругу).
+ * Оставляем одно событие на карточку — самое раннее, за его днём лид и числится.
+ * Для «Новой заявки» (передан verdicts) вдобавок:
+ * - лид должен прийти из начала воронки и не от звонка по «Базе» — requestCounts;
+ * - убираем тех, кого ПОСЛЕ заявки увели в «Перенести в зачисление»: заявка засчиталась авансом,
+ *   а потом выяснилось, что человек уже наш. Отметка до заявки не в счёт.
+ */
+function uniqueLeads(rows: SheetRow[], dropped: Map<string, number>, verdicts: RequestVerdicts | null): SheetRow[] {
   const firstByLead = new Map<string, SheetRow>()
   const withoutId: SheetRow[] = []
 
@@ -98,8 +125,9 @@ function uniqueLeads(rows: SheetRow[], dropped: Map<string, number>, dropAfterRe
     if (!prev || r.ts < prev.ts) firstByLead.set(r.id, r)
   }
 
-  const kept = dropAfterRequest
+  const kept = verdicts
     ? [...firstByLead.values()].filter(r => {
+        if (!requestCounts(r, verdicts)) return false
         const movedAt = dropped.get(r.id)
         return movedAt === undefined || movedAt < r.ts
       })
@@ -148,7 +176,8 @@ function buildMilestones(
   weeks: string[][],
   sourceFilter: ((r: SheetRow) => boolean) | null,
   list: MilestoneDef[],
-  dropped: Map<string, number>
+  dropped: Map<string, number>,
+  verdicts: RequestVerdicts,
 ): MilestoneStat[] {
   const daySet = new Set(days)
   return list.map(m => {
@@ -169,7 +198,7 @@ function buildMilestones(
       matching = uniqueLeads(
         matching.filter(r => daySet.has(r.dateKey)),
         dropped,
-        names.some(n => NEW_REQUEST_STAGES.includes(n)),
+        names.some(n => NEW_REQUEST_STAGES.includes(n)) ? verdicts : null,
       )
     }
     const dayValues = days.map(d => countOnDay(matching, d))
@@ -280,19 +309,20 @@ export function buildHunterStats(
   weeks: string[][],
   hunters: Hunter[],
   dropped: Map<string, number>,
+  verdicts: RequestVerdicts = new Map(),
 ): HunterStat[] {
   const daySet = new Set(days)
-  const byPerson = (stages: string[], dropAfterRequest: boolean) => (name: string) => {
+  const byPerson = (stages: string[], request: RequestVerdicts | null) => (name: string) => {
     const rows = leadsRows.filter(r =>
       stages.includes(r.stage) &&
       !isTestTitle(r.title) &&
       String(r.responsible ?? '').trim() === name &&
       daySet.has(r.dateKey)
     )
-    return uniqueLeads(rows, dropped, dropAfterRequest)
+    return uniqueLeads(rows, dropped, request)
   }
-  const newRequests = byPerson(NEW_REQUEST_STAGES, true)
-  const appointments = byPerson(['Собеседование назначено'], false)
+  const newRequests = byPerson(NEW_REQUEST_STAGES, verdicts)
+  const appointments = byPerson(['Собеседование назначено'], null)
 
   const toSet = (rows: SheetRow[]): ValuesSet => {
     const dayValues = days.map(d => countOnDay(rows, d))
@@ -326,7 +356,8 @@ export function buildMarketingStats(
   weeks: string[][],
   spendMap: SpendMap,
   rateMap: RateMap,
-  groups: MergedGroup[] = []
+  groups: MergedGroup[] = [],
+  verdicts: RequestVerdicts = new Map(),
 ) {
   const sources = collectSources(leadsRows, dealsRows)
 
@@ -340,7 +371,7 @@ export function buildMarketingStats(
       !isTestTitle(r.title)
     ),
     dropped,
-    true,
+    verdicts,
   ).length
   const totalSalesRows = uniqueDeals(dealsRows.filter(r =>
     monthDaySet.has(r.dateKey) &&
@@ -349,14 +380,14 @@ export function buildMarketingStats(
   ))
   const totalRevenue = totalSalesRows.reduce((s, r) => s + r.amount, 0)
 
-  const overallMilestones = buildMilestones(leadsRows, dealsRows, days, weeks, null, OVERALL_MILESTONES, dropped)
+  const overallMilestones = buildMilestones(leadsRows, dealsRows, days, weeks, null, OVERALL_MILESTONES, dropped, verdicts)
   const overallRevenue = buildRevenue(dealsRows, days, weeks, null)
   const overallSpend = buildSpend(null, days, weeks, spendMap, rateMap, overallMilestones[0], overallMilestones[2], overallMilestones[overallMilestones.length - 1], overallRevenue)
 
   const sourceStats: SourceData[] = sources.map(src => {
     const filter = makeSourceFilter(src)
     const list = getMilestonesForSource(src)
-    const milestones = buildMilestones(leadsRows, dealsRows, days, weeks, filter, list, dropped)
+    const milestones = buildMilestones(leadsRows, dealsRows, days, weeks, filter, list, dropped, verdicts)
     const revenue = buildRevenue(dealsRows, days, weeks, filter)
     const spend = buildSpend(src, days, weeks, spendMap, rateMap, milestones[0], milestones[2], milestones[milestones.length - 1], revenue)
     return { source: src, milestones, revenue, spend }

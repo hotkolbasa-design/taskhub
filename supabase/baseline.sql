@@ -22,7 +22,7 @@ create sequence if not exists public.script_suggestions_id_seq as bigint increme
 create sequence if not exists public.expense_request_number_seq as bigint increment by 1 minvalue 1 maxvalue 9223372036854775807 start with 1 no cycle;
 
 -- ======================================================================
--- ТАБЛИЦЫ (22)
+-- ТАБЛИЦЫ (23)
 -- ======================================================================
 
 create table if not exists public.access_settings (
@@ -133,6 +133,15 @@ create table if not exists public.expense_requests (
   paid_note text,
   created_at timestamp with time zone default now() not null,
   updated_at timestamp with time zone default now() not null
+);
+create table if not exists public.lead_request_checks (
+  lead_id bigint not null,
+  month_key text not null,
+  counted boolean not null,
+  reason text not null,
+  detail text,
+  entry_at timestamp with time zone,
+  checked_at timestamp with time zone default now() not null
 );
 create table if not exists public.notifications (
   id uuid default extensions.uuid_generate_v4() not null,
@@ -286,7 +295,7 @@ create table if not exists public.tasks (
 );
 
 -- ======================================================================
--- ПЕРВИЧНЫЕ КЛЮЧИ И УНИКАЛЬНОСТЬ (28)
+-- ПЕРВИЧНЫЕ КЛЮЧИ И УНИКАЛЬНОСТЬ (29)
 -- ======================================================================
 
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'access_settings_pkey') then alter table public.access_settings add constraint access_settings_pkey PRIMARY KEY (id); end if; end $$;
@@ -302,6 +311,7 @@ do $$ begin if not exists (select 1 from pg_constraint where conname = 'expense_
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'expense_request_comments_pkey') then alter table public.expense_request_comments add constraint expense_request_comments_pkey PRIMARY KEY (id); end if; end $$;
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'expense_requests_number_key') then alter table public.expense_requests add constraint expense_requests_number_key UNIQUE (number); end if; end $$;
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'expense_requests_pkey') then alter table public.expense_requests add constraint expense_requests_pkey PRIMARY KEY (id); end if; end $$;
+do $$ begin if not exists (select 1 from pg_constraint where conname = 'lead_request_checks_pkey') then alter table public.lead_request_checks add constraint lead_request_checks_pkey PRIMARY KEY (lead_id, month_key); end if; end $$;
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'notifications_pkey') then alter table public.notifications add constraint notifications_pkey PRIMARY KEY (id); end if; end $$;
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'profiles_login_key') then alter table public.profiles add constraint profiles_login_key UNIQUE (login); end if; end $$;
 do $$ begin if not exists (select 1 from pg_constraint where conname = 'profiles_pkey') then alter table public.profiles add constraint profiles_pkey PRIMARY KEY (id); end if; end $$;
@@ -569,7 +579,7 @@ drop trigger if exists tasks_updated_at on public.tasks;
 CREATE TRIGGER tasks_updated_at BEFORE UPDATE ON public.tasks FOR EACH ROW EXECUTE FUNCTION update_updated_at();
 
 -- ======================================================================
--- ВКЛЮЧЕНИЕ ROW LEVEL SECURITY (22)
+-- ВКЛЮЧЕНИЕ ROW LEVEL SECURITY (23)
 -- ======================================================================
 
 alter table public.access_settings enable row level security;
@@ -582,6 +592,7 @@ alter table public.comments enable row level security;
 alter table public.expense_request_activities enable row level security;
 alter table public.expense_request_comments enable row level security;
 alter table public.expense_requests enable row level security;
+alter table public.lead_request_checks enable row level security;
 alter table public.notifications enable row level security;
 alter table public.profiles enable row level security;
 alter table public.project_members enable row level security;
@@ -729,7 +740,7 @@ create policy tasks_update on public.tasks as PERMISSIVE for UPDATE to public us
   WHERE ((project_members.project_id = tasks.project_id) AND (project_members.user_id = auth.uid())))));
 
 -- ======================================================================
--- ПРАВА ДЛЯ РОЛЕЙ anon, authenticated, service_role (66)
+-- ПРАВА ДЛЯ РОЛЕЙ anon, authenticated, service_role (69)
 -- ======================================================================
 
 grant DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE on public.access_settings to anon;
@@ -762,6 +773,9 @@ grant DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE on
 grant DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE on public.expense_requests to anon;
 grant DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE on public.expense_requests to authenticated;
 grant DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE on public.expense_requests to service_role;
+grant DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE on public.lead_request_checks to anon;
+grant DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE on public.lead_request_checks to authenticated;
+grant DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE on public.lead_request_checks to service_role;
 grant DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE on public.notifications to anon;
 grant DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE on public.notifications to authenticated;
 grant DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE on public.notifications to service_role;
