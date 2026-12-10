@@ -1146,6 +1146,19 @@ function ConfirmModal({ config, onClose }: { config: ConfirmConfig; onClose: () 
 
 // ─── Main CrmDashboard ────────────────────────────────────────────────────────
 
+const CRM_TABS = ['obzor', 'plan', 'hantery', 'kanaly', 'voronki', 'marketing', 'ucheniki'] as const
+type CrmTab = typeof CRM_TABS[number]
+
+// Вкладка и месяц переживают перезагрузку страницы — и ту, которой раздел «Хантеры» сам переходит
+// на новую сборку после выкатки, — но не новую вкладку браузера: та по-прежнему открывается с «Обзора»
+const VIEW_KEY = 'crm-view'
+function readView(): { tab?: CrmTab; month?: string } {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(VIEW_KEY) ?? '{}') as { tab?: string; month?: string }
+    return { tab: CRM_TABS.find(x => x === v.tab), month: typeof v.month === 'string' ? v.month : undefined }
+  } catch { return {} }
+}
+
 export default function CrmDashboard() {
   const [months, setMonths] = useState<MonthOption[]>([])
   const [selectedMonth, setSelectedMonth] = useState('')
@@ -1153,7 +1166,7 @@ export default function CrmDashboard() {
   const [excluded, setExcluded] = useState<Set<string>>(new Set())
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [tab, setTab] = useState<'obzor' | 'plan' | 'hantery' | 'kanaly' | 'voronki' | 'marketing' | 'ucheniki'>('obzor')
+  const [tab, setTab] = useState<CrmTab>('obzor')
   const [freezing, setFreezing] = useState(false)
   const [confirmConfig, setConfirmConfig] = useState<ConfirmConfig | null>(null)
 
@@ -1167,17 +1180,24 @@ export default function CrmDashboard() {
 
   // Load months on mount
   useEffect(() => {
+    const saved = readView()
     fetch('/api/crm?action=months')
       .then(r => r.json())
       .then((ms: MonthOption[] | { error: string }) => {
         if ('error' in ms) { setError(ms.error); setLoading(false); return }
         setMonths(ms)
         // Открываем текущий месяц, а не следующий: тот лежит первым только ради плана
-        const current = ms.find(m => !m.future) ?? ms[0]
+        const current = ms.find(m => m.key === saved.month) ?? ms.find(m => !m.future) ?? ms[0]
         if (current) setSelectedMonth(current.key)
+        if (saved.tab) setTab(saved.tab)
       })
       .catch(e => { setError(String(e)); setLoading(false) })
   }, [])
+
+  useEffect(() => {
+    if (!selectedMonth) return
+    try { sessionStorage.setItem(VIEW_KEY, JSON.stringify({ tab, month: selectedMonth })) } catch {}
+  }, [tab, selectedMonth])
 
   // Load data when month changes
   useEffect(() => {
@@ -1427,7 +1447,7 @@ export default function CrmDashboard() {
 
       {/* Tabs */}
       <div className="flex gap-2 px-6 py-3 shrink-0" style={{ borderBottom: '1px solid var(--border)' }}>
-        {(['obzor', 'plan', 'hantery', 'kanaly', 'voronki', 'marketing', 'ucheniki'] as const).map(id => (
+        {CRM_TABS.map(id => (
           <button key={id} onClick={() => setTab(id)}
             className="px-3 py-1.5 rounded-lg text-sm font-medium"
             style={{
