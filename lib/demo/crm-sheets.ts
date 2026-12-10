@@ -416,13 +416,21 @@ function generate(): Map<string, Grid> {
   const spend: Grid = []
   const rates: Grid = []
   let rate = between(498, 512)
+  // Автозаполнение расходов рекламы (с 01.12.2026): Facebook и Google Ads ведутся сами по вчерашний день,
+  // прогон — в 09:04 по Алматы; два дня у Facebook с лидами, поправленными вручную
+  const AUTO_FROM = Date.UTC(2026, 11, 1)
+  const ranToday = new Date(now).getUTCHours() >= 9
+  const autoTo = todayStart - (ranToday ? 1 : 2) * DAY
+  const manualLeadDays = new Set([autoTo - 2 * DAY, autoTo - 6 * DAY])
   for (let day = start; day <= todayStart; day += DAY) {
     for (const [source, lo, hi] of PAID) {
       const spent = Math.round(between(lo, hi) * 100) / 100
       const impressions = Math.round(spent * between(330, 420))
       const clicks = Math.round(impressions * between(0.009, 0.018))
       const fb = source === 'Facebook' ? Math.round((fbLeadsByDay.get(day) ?? 0) * between(1.0, 1.2)) : 0
-      spend.push([serial(day), source, spent, impressions, clicks, fb])
+      const auto = (source === 'Facebook' || source === 'Google Ads') && day >= AUTO_FROM && day <= autoTo
+      const mark = !auto ? '' : source === 'Facebook' && manualLeadDays.has(day) ? 'авто; вручную: Лиды' : 'авто'
+      spend.push([serial(day), source, spent, impressions, clicks, fb, mark])
     }
     rate = Math.min(520, Math.max(495, rate + between(-1.5, 1.5)))
     rates.push([serial(day), Math.round(rate * 10) / 10])
@@ -475,8 +483,18 @@ function generate(): Map<string, Grid> {
       links: {},
       viewers: null,
     })],
+    ['adAutofill', JSON.stringify((() => {
+      const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+      const to = iso(autoTo)
+      const covered = autoTo >= AUTO_FROM ? { from: iso(Math.max(AUTO_FROM, Date.UTC(new Date(autoTo).getUTCFullYear(), new Date(autoTo).getUTCMonth(), 1))), to } : null
+      return {
+        at: new Date(autoTo + DAY + (9 * 60 + 4 - 5 * 60) * MIN).toISOString(),
+        to, google: covered, meta: covered, errors: [], rateFailed: [], unassigned: [],
+        sources: { google: ['Google Ads'], meta: ['Facebook'] },
+      }
+    })())],
   ]
-  const marketing: Grid = [['Дата', 'Источник', 'Потрачено, $', 'Показы', 'Клики', 'Лиды FB', '', 'Дата', 'Курс', '', settings[0][0], settings[0][1]]]
+  const marketing: Grid = [['Дата', 'Источник', 'Потрачено, $', 'Показы', 'Клики', 'Лиды FB', 'Заполнено', 'Дата', 'Курс', '', settings[0][0], settings[0][1]]]
   for (let i = 0; i < Math.max(spend.length, rates.length, settings.length - 1); i++) {
     const row: Cell[] = Array(12).fill('')
     if (spend[i]) spend[i].forEach((v, c) => { row[c] = v })
@@ -512,7 +530,9 @@ function generate(): Map<string, Grid> {
 }
 
 function sheets(): Map<string, Grid> {
-  const day = new Date(almatyNow()).toISOString().slice(0, 10)
+  // Пересборка и в 09:00: к этому часу «прогон автозаполнения расходов» в демо уже прошёл
+  const nowIso = new Date(almatyNow()).toISOString()
+  const day = nowIso.slice(0, 10) + (nowIso.slice(11, 13) >= '09' ? '+' : '')
   if (!store || storeDay !== day) {
     store = generate()
     storeDay = day

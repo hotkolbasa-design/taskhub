@@ -10,9 +10,9 @@ import StudentsView from './students-view'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-import type { MonthPlan, HunterStat } from '@/lib/crm/types'
+import type { MonthPlan, HunterStat, AdAutofillStatus, SpendManualMap } from '@/lib/crm/types'
 import { useKeepInView } from '@/components/common/use-keep-in-view'
-import { t, tc, INTL_LOCALE } from '@/lib/i18n'
+import { t, tc, plural, numericDate, INTL_LOCALE, LOCALE } from '@/lib/i18n'
 
 type MonthOption = { key: string; label: string; future?: boolean }
 type ValuesSet = { dayValues: number[]; weekValues: number[]; total: number }
@@ -41,6 +41,8 @@ type DashData = {
   plan: MonthPlan
   hunters: HunterStat[]
   computedAt?: string
+  spendManual?: SpendManualMap
+  adAutofill?: AdAutofillStatus | null
 }
 
 // ─── CSS classes injected once on mount ──────────────────────────────────────
@@ -65,11 +67,26 @@ const CRM_STYLES = `
 .crm-zero{color:var(--text2);font-weight:400}
 .crm-value{color:var(--text);font-weight:600}
 .crm-spend-head{padding:10px 6px 6px;font-size:11px;font-weight:600;color:var(--accent);text-transform:uppercase;letter-spacing:0.03em;border-top:2px solid var(--border);text-align:left;vertical-align:middle}
-.crm-spend-filler{border-top:2px solid var(--border);border-bottom:none}
+.crm-spend-filler{border-top:2px solid var(--border);border-bottom:none;text-align:left;padding:8px 10px 4px;vertical-align:middle}
 .crm-week-sub{display:block;font-size:9px;color:var(--text2);font-weight:400;margin-top:2px;text-transform:uppercase;letter-spacing:0.02em}
 .crm-input{width:100%;font-size:12px;padding:4px;border:1px dashed var(--border);border-radius:6px;background:var(--surface2);text-align:center;color:var(--text);outline:none;-moz-appearance:textfield}
 .crm-input:focus{border-color:var(--accent);background:var(--surface)}
 .crm-input::-webkit-outer-spin-button,.crm-input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.crm-input.is-manual{border:1.5px solid var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--surface));font-weight:600}
+.manual-dot{position:absolute;top:-3px;right:-3px;width:8px;height:8px;border-radius:50%;background:var(--accent);border:2px solid var(--surface)}
+.spend-src{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--text2);text-transform:none;letter-spacing:0;font-weight:400}
+.card-title-fill{background:var(--surface2);border-bottom:1px solid var(--border);padding:0 14px;text-align:left}
+.strip{display:flex;align-items:flex-start;gap:10px;padding:10px 14px;border-radius:10px;border:1px solid var(--border);background:var(--surface);font-size:13px;margin-bottom:12px}
+.strip .dot{margin-top:6px}
+.strip>div{flex:1}
+.strip-warn{border-color:color-mix(in srgb,var(--yellow) 45%,var(--border));background:color-mix(in srgb,var(--yellow) 7%,var(--surface))}
+.strip-err{border-color:color-mix(in srgb,var(--red) 45%,var(--border));background:color-mix(in srgb,var(--red) 6%,var(--surface))}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;flex-shrink:0}
+.dot-ok{background:var(--green)}.dot-warn{background:var(--yellow)}.dot-err{background:var(--red)}
+.legend{display:flex;flex-wrap:wrap;gap:10px 28px;font-size:12px;color:var(--text2);margin:4px 2px 0}
+.legend span.sw{display:inline-block;width:30px;height:18px;border-radius:5px;vertical-align:middle;margin-right:7px}
+.sw-auto{border:1px dashed var(--border);background:var(--surface2)}
+.sw-man{border:1.5px solid var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--surface));position:relative}
 `
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -313,28 +330,52 @@ function ComputedRow({ label, v, fmt }: { label: string; v?: ValuesSet; fmt: (n:
 
 // ─── SpendInput ───────────────────────────────────────────────────────────────
 
-function SpendInput({ initialValue, onSave, suffix }: { initialValue: number; onSave: (v: number) => void; suffix?: string }) {
-  const [val, setVal] = useState(String(initialValue || ''))
+/*
+ * manual — поле внесено вручную (пометка «вручную» в листе): автозаполнение его не трогает.
+ * allowEmpty — у каналов автозаполнения стёртое ручное поле уходит как null и снова ведётся само;
+ * без него (курс, прочие каналы) пустое поле — это 0, как раньше.
+ */
+function SpendInput({ initialValue, onSave, suffix, manual = false, title, allowEmpty }: {
+  initialValue: number; onSave: (v: number | null) => void; suffix?: string
+  manual?: boolean; title?: string; allowEmpty?: boolean
+}) {
+  const shown = (v: number, m: boolean) => (v > 0 || m ? String(v) : '')
+  const [val, setVal] = useState(shown(initialValue, manual))
+  // Пометка сразу после сохранения, до перезагрузки данных; новые данные с сервера её сбрасывают
+  const [override, setOverride] = useState<boolean | null>(null)
+  const isManual = override ?? manual
   const focusedRef = useRef(false)
 
   // Sync from server only when not focused — using ref avoids triggering on blur before save completes
   useEffect(() => {
-    if (!focusedRef.current) setVal(initialValue > 0 ? String(initialValue) : '')
-  }, [initialValue])
+    if (focusedRef.current) return
+    setVal(shown(initialValue, manual))
+    setOverride(null)
+  }, [initialValue, manual])
 
   return (
     <div style={{ position: 'relative', width: '100%' }}>
-      <input type="number" value={val} placeholder="0"
+      <input type="number" value={val} placeholder="0" title={title}
         onChange={e => setVal(e.target.value)}
         onFocus={() => { focusedRef.current = true }}
         // Только изменённое: сохранение помечает поле «вручную», и автозаполнение рекламы
         // перестаёт его обновлять — простой клик по ячейке не должен её «замораживать»
         onBlur={() => {
           focusedRef.current = false
+          if (val.trim() === '') {
+            if (allowEmpty) {
+              if (isManual) { setOverride(false); onSave(null) }
+              else setVal(shown(initialValue, false))
+            } else if (initialValue) onSave(0)
+            return
+          }
           const next = Number(val) || 0
-          if (Math.abs(next - (initialValue || 0)) > 1e-9) onSave(next)
+          if (Math.abs(next - (initialValue || 0)) > 1e-9) {
+            if (allowEmpty) setOverride(true)
+            onSave(next)
+          }
         }}
-        className="crm-input"
+        className={'crm-input' + (isManual ? ' is-manual' : '')}
         style={{ WebkitAppearance: 'none', MozAppearance: 'textfield', paddingRight: suffix ? 20 : undefined } as React.CSSProperties}
       />
       {suffix && (
@@ -342,6 +383,185 @@ function SpendInput({ initialValue, onSave, suffix }: { initialValue: number; on
           {suffix}
         </span>
       )}
+      {isManual && <span className="manual-dot" />}
+    </div>
+  )
+}
+
+// ─── Автозаполнение расходов рекламы ─────────────────────────────────────────
+
+// Первый день автозаполнения — как AUTOFILL_START в lib/crm/ad-autofill.ts (серверный модуль, сюда не импортируется)
+const AUTOFILL_FROM = '2026-12-01'
+type AutoPlatform = 'google' | 'meta'
+const PLATFORM_NAME: Record<AutoPlatform, string> = { google: 'Google Ads', meta: 'Meta' }
+
+function autofillShown(data: DashData): boolean {
+  return !!data.adAutofill && !data.frozen && data.monthKey >= AUTOFILL_FROM.slice(0, 7)
+}
+
+function autoPlatform(data: DashData, source: string): AutoPlatform | null {
+  if (!autofillShown(data)) return null
+  const s = data.adAutofill!.sources
+  if (s.google.includes(source)) return 'google'
+  if (s.meta.includes(source)) return 'meta'
+  return null
+}
+
+function almatyNow(): { date: string; time: string } {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Almaty', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date()).map(x => [x.type, x.value]))
+  return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` }
+}
+
+function almatyAt(iso: string): { date: string; time: string } {
+  const d = new Date(new Date(iso).getTime() + 5 * 3600_000)  // Алматы — UTC+5 круглый год
+  return { date: d.toISOString().slice(0, 10), time: d.toISOString().slice(11, 16) }
+}
+
+function addDayIso(iso: string, n: number): string {
+  const d = new Date(iso + 'T00:00:00Z')
+  d.setUTCDate(d.getUTCDate() + n)
+  return d.toISOString().slice(0, 10)
+}
+
+// «09.12» — в английском «Dec 9»
+function fmtDay(iso: string): string {
+  return numericDate(`${iso.slice(8)}.${iso.slice(5, 7)}`, new Date(iso + 'T00:00:00Z'), false, true)
+}
+
+// «08–09.12», «30.11–01.12»; в английском «Dec 8–9»
+function fmtRange(a: string, b: string): string {
+  if (a >= b) return fmtDay(a)
+  const sameMonth = a.slice(0, 7) === b.slice(0, 7)
+  if (LOCALE === 'en') return sameMonth ? `${fmtDay(a)}–${Number(b.slice(8))}` : `${fmtDay(a)} – ${fmtDay(b)}`
+  return sameMonth ? `${a.slice(8)}–${fmtDay(b)}` : `${fmtDay(a)}–${fmtDay(b)}`
+}
+
+// Дни подряд сжимаются в диапазон: «08–09.12, 11.12»
+function fmtDays(days: string[]): string {
+  const sorted = [...new Set(days)].sort()
+  const runs: [string, string][] = []
+  for (const d of sorted) {
+    const last = runs[runs.length - 1]
+    if (last && addDayIso(last[1], 1) === d) last[1] = d
+    else runs.push([d, d])
+  }
+  return runs.map(([a, b]) => fmtRange(a, b)).join(', ')
+}
+
+const fmtUsd = (n: number) => '$' + n.toLocaleString(INTL_LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+type Strip = { kind: 'ok' | 'warn' | 'err'; head: string; body: string; title?: string }
+
+/*
+ * Полоса над карточками «Маркетинга»: откуда цифры расходов и когда обновлялись. Зелёная — только когда
+ * всё в порядке; красная — выгрузка не прочиталась или отстала, прогон не запускался; жёлтая — деньги
+ * кампании мимо каналов, нет курса Нацбанка. Вид и тексты — по утверждённому макету автозаполнения.
+ */
+function autofillStrips(data: DashData): Strip[] {
+  const st = data.adAutofill
+  if (!st || !autofillShown(data)) return []
+  const now = almatyNow()
+  if (data.monthKey !== now.date.slice(0, 7) && data.monthKey !== st.to.slice(0, 7)) return []
+
+  const monthStart = `${data.monthKey}-01`
+  const monthEnd = `${data.monthKey}-31`
+  const at = almatyAt(st.at)
+  const when = t('{d} в {time}', { d: fmtDay(at.date), time: at.time })
+  const kept = t('Уже внесённые цифры не тронуты.')
+  const err: Strip[] = []
+  const warn: Strip[] = []
+
+  const readErr = (p: AutoPlatform) => st.errors.find(e => p === 'google'
+    ? /^(Google Ads:|Выгрузка Google Ads)/.test(e) : /^(Meta:|Выгрузка Meta)/.test(e))
+  const bad = (p: AutoPlatform) => !!readErr(p) || !st[p] || st[p]!.to < st.to
+  for (const p of ['meta', 'google'] as AutoPlatform[]) {
+    if (!bad(p)) continue
+    const other = p === 'meta'
+      ? (bad('google') ? '' : ' ' + t('Google обновлён.'))
+      : (bad('meta') ? '' : ' ' + t('Meta обновлена.'))
+    const e = readErr(p)
+    const range = st[p]
+    if (e) {
+      err.push({
+        kind: 'err', title: e,
+        head: p === 'meta' ? t('Выгрузка Meta не прочиталась') : t('Выгрузка Google Ads не прочиталась'),
+        body: ' — ' + (p === 'meta' ? t('каналы Meta сегодня не обновлены.') : t('канал Google сегодня не обновлён.')) + other + ' ' + kept,
+      })
+    } else if (range) {
+      const days = fmtRange(addDayIso(range.to, 1), st.to)
+      err.push({
+        kind: 'err',
+        head: p === 'meta' ? t('Выгрузка Meta не обновилась:') : t('Выгрузка Google Ads не обновилась:'),
+        body: ' ' + (p === 'meta'
+          ? t('последние данные за {last}, поэтому {days} у каналов Meta не заполнены.', { last: fmtDay(range.to), days })
+          : t('последние данные за {last}, поэтому {days} у канала Google не заполнены.', { last: fmtDay(range.to), days }))
+          + other + ' ' + kept,
+      })
+    } else {
+      err.push({
+        kind: 'err',
+        head: p === 'meta' ? t('Выгрузка Meta не обновилась:') : t('Выгрузка Google Ads не обновилась:'),
+        body: ' ' + (p === 'meta'
+          ? t('данных по {to} в ней нет, поэтому каналы Meta не заполнены.', { to: fmtDay(st.to) })
+          : t('данных по {to} в ней нет, поэтому канал Google не заполнен.', { to: fmtDay(st.to) }))
+          + other + ' ' + kept,
+      })
+    }
+  }
+
+  if (at.date < now.date && now.time >= '10:05') {
+    err.push({
+      kind: 'err',
+      head: t('Автозаполнение сегодня не запускалось:'),
+      body: ' ' + t('последнее обновление — {when}, данные по {to} включительно.', { when, to: fmtDay(st.to) }) + ' ' + kept,
+    })
+  }
+
+  const lost = st.unassigned.filter(u => u.to >= monthStart && u.from <= monthEnd)
+  if (lost.length) {
+    const money = fmtUsd(lost.reduce((n, u) => n + u.spent, 0))
+    const days = fmtRange(lost.reduce((m, u) => (u.from < m ? u.from : m), lost[0].from), lost.reduce((m, u) => (u.to > m ? u.to : m), lost[0].to))
+    const hint = ' ' + t('В названии кампании должно быть «ПП», «Квиз», «Форма» или «Спорт».')
+    warn.push(lost.length === 1
+      ? { kind: 'warn', head: t('Кампания «{name}» не попала ни в один канал', { name: lost[0].campaign }), body: ' — ' + t('{money} за {days} нигде не учтены.', { money, days }) + hint }
+      : { kind: 'warn', head: t('Кампании {names} не попали ни в один канал', { names: lost.map(u => `«${u.campaign}»`).join(', ') }), body: ' — ' + t('вместе {money} за {days} нигде не учтены.', { money, days }) + hint })
+  }
+
+  const noRate = st.rateFailed.filter(d => d.startsWith(data.monthKey))
+  if (noRate.length) {
+    warn.push({
+      kind: 'warn',
+      head: t('Курс Нацбанка за {days} не получен', { days: fmtDays(noRate) }),
+      body: ' — ' + t('в расчётах пока рыночный курс, завтра утром автозаполнение попробует ещё раз.'),
+    })
+  }
+
+  if (err.length || warn.length) return [...err, ...warn]
+  return [{
+    kind: 'ok',
+    head: t('Расходы рекламы заполняются сами'),
+    body: ' ' + t('из Google Ads и Meta каждый день в 09:00. Последнее обновление — {when}, данные по {to} включительно; сегодняшние появятся завтра утром.', { when, to: fmtDay(st.to) }),
+  }]
+}
+
+function AutofillStatus({ data }: { data: DashData }) {
+  if (!autofillShown(data)) return null
+  const strips = autofillStrips(data)
+  return (
+    <div className="mb-4">
+      {strips.map((s, i) => (
+        <div key={i} className={`strip strip-${s.kind}`} title={s.title}>
+          <span className={`dot dot-${s.kind}`} />
+          <div><b>{s.head}</b>{s.body}</div>
+        </div>
+      ))}
+      <div className="legend">
+        <span><span className="sw sw-auto" />{t('заполнено само из кабинета — можно поправить, тогда станет ручным')}</span>
+        <span><span className="sw sw-man" />{t('внесено вручную — автозаполнение это поле не меняет')}</span>
+        <span>{t('серый 0 — расхода в этот день не было или день ещё не закончился')}</span>
+      </div>
     </div>
   )
 }
@@ -351,8 +571,10 @@ function SpendInput({ initialValue, onSave, suffix }: { initialValue: number; on
 
 function SpendSection({ src, spend, daysIso, data, editable, onSave }: {
   src: string; spend: Spend; daysIso: string[]; data: DashData; editable: boolean
-  onSave: (dateIso: string, source: string, field: string, value: number) => void
+  onSave: (dateIso: string, source: string, field: string, value: number | null) => void
 }) {
+  const platform = editable ? autoPlatform(data, src) : null
+
   function editRow(label: string, field: string, v: ValuesSet, currency?: '$') {
     const fmt = (n: number) => {
       if (n === 0) return '0'
@@ -376,11 +598,20 @@ function SpendSection({ src, spend, daysIso, data, editable, onSave }: {
     return (
       <tr>
         <td className="crm-cell crm-col-label crm-lbl">{label}</td>
-        {v.dayValues.map((x, i) => (
-          <td key={i} className="crm-cell crm-col-day" style={{ padding: '4px 6px' }}>
-            <SpendInput initialValue={x} onSave={val => onSave(daysIso[i], src, field, val)} suffix={currency} />
-          </td>
-        ))}
+        {v.dayValues.map((x, i) => {
+          const d = daysIso[i]
+          const manual = !!platform && !!data.spendManual?.[`${d}|${src}`]?.some(f => f === field)
+          const filled = !!platform && d >= AUTOFILL_FROM && d <= (data.adAutofill?.to ?? '')
+          const title = manual
+            ? t('Внесено вручную — автозаполнение это поле не меняет. Сотрите число, чтобы поле снова заполнялось само.')
+            : filled ? t('Заполнено само из {platform}. Поправите — станет ручным', { platform: PLATFORM_NAME[platform!] }) : undefined
+          return (
+            <td key={i} className="crm-cell crm-col-day" style={{ padding: '4px 6px' }}>
+              <SpendInput initialValue={x} onSave={val => onSave(d, src, field, val)} suffix={currency}
+                manual={manual} title={title} allowEmpty={!!platform} />
+            </td>
+          )
+        })}
         {v.weekValues.map((x, i) => <td key={i} className={cellCls(x, 'crm-col-week')}>{fmt(x)}</td>)}
         <td className={`crm-cell crm-col-total ${v.total === 0 ? 'crm-zero' : ''}`}>{fmt(v.total)}</td>
       </tr>
@@ -388,19 +619,30 @@ function SpendSection({ src, spend, daysIso, data, editable, onSave }: {
   }
 
   const fillerColSpan = data.days.length + data.weeks.length + 1
+  const manualCount = platform ? daysIso.reduce((n, d) => n + (data.spendManual?.[`${d}|${src}`]?.length ?? 0), 0) : 0
+  const platformName = platform ? PLATFORM_NAME[platform] : ''
 
   return (
     <>
       <tr>
         <td className="crm-cell crm-col-label crm-spend-head crm-lbl">{t('Маркетинговые расходы')}</td>
-        <td className="crm-spend-filler" colSpan={fillerColSpan} />
+        <td className="crm-spend-filler" colSpan={fillerColSpan}>
+          {platform && (
+            <span className="spend-src">
+              <span className="dot dot-ok" />
+              {manualCount
+                ? t('Заполняется само из {platform} · вручную: {n} {fields}', { platform: platformName, n: manualCount, fields: plural(manualCount, 'поле', 'поля', 'полей', 'crm') })
+                : t('Заполняется само из {platform} · вручную ничего не внесено', { platform: platformName })}
+            </span>
+          )}
+        </td>
       </tr>
       {editRow(t('Потрачено, $'), 'spent', spend.spent, '$')}
       {editRow(tc('crm', 'Показы'), 'impressions', spend.impressions)}
       {editRow(tc('crm', 'Клики'), 'clicks', spend.clicks)}
       <ComputedRow label="CTR, %" v={spend.ctr} fmt={fmtPct} />
       <ComputedRow label={t('Стоимость клика, $')} v={spend.costPerClick} fmt={v => fmtMoney(v, '$')} />
-      {editRow(t('Лиды (Facebook)'), 'fbLeads', spend.fbLeads)}
+      {editRow(t('Лиды (кабинет)'), 'fbLeads', spend.fbLeads)}
       <ComputedRow label={t('Стоимость лида (аналитика), $')} v={spend.costPerLeadAnalytics} fmt={v => fmtMoney(v, '$')} />
       <ComputedRow label={t('Бюджет на продвижение, тнг')} v={spend.budgetKzt} fmt={v => fmtMoney(v, ' ₸')} />
       <ComputedRow label={t('Цена лида, $')} v={spend.costPerLeadCrm} fmt={v => fmtMoney(v, '$')} />
@@ -426,7 +668,9 @@ function RateSection({ data, onSaveRate }: {
   const avgTotal = allRates.length ? Math.round(allRates.reduce((s, r) => s + r, 0) / allRates.length) : 0
 
   return (
-    <Card data={data} header={
+    <Card data={data} headerRight={autofillShown(data) && (
+      <span className="spend-src"><span className="dot dot-ok" />{t('Курс Нацбанка РК · заполняется сам каждый день')}</span>
+    )} header={
       <span className="flex items-center gap-2" style={{ color: 'var(--text2)' }}>
         <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
           <path d="M2 4h10M2 7h6M2 10h4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/>
@@ -440,7 +684,7 @@ function RateSection({ data, onSaveRate }: {
         <td className="crm-cell crm-col-label crm-lbl" style={{ color: 'var(--text2)', fontWeight: 500 }}>{t('₸ за 1$')}</td>
         {data.daysIso.map((d, i) => (
           <td key={i} className="crm-cell crm-col-day" style={{ padding: '4px 6px' }}>
-            <SpendInput initialValue={data.rateMap?.[d] ?? 0} onSave={v => onSaveRate(d, v)} suffix="₸" />
+            <SpendInput initialValue={data.rateMap?.[d] ?? 0} onSave={v => onSaveRate(d, v ?? 0)} suffix="₸" />
           </td>
         ))}
         {weekAverages.map((avg, wi) => (
@@ -458,8 +702,8 @@ function RateSection({ data, onSaveRate }: {
 
 // ─── Card shell ───────────────────────────────────────────────────────────────
 
-function Card({ header, data, children }: {
-  header: React.ReactNode; data: DashData; children: React.ReactNode
+function Card({ header, headerRight, data, children }: {
+  header: React.ReactNode; headerRight?: React.ReactNode; data: DashData; children: React.ReactNode
 }) {
   /*
    * Sticky works on <td> in <tbody> (proven — all td.crm-lbl row labels stick).
@@ -500,13 +744,7 @@ function Card({ header, data, children }: {
                 {header}
               </div>
             </td>
-            <td
-              colSpan={fillerColSpan}
-              style={{
-                background: 'var(--surface2)',
-                borderBottom: '1px solid var(--border)',
-              }}
-            />
+            <td colSpan={fillerColSpan} className="card-title-fill">{headerRight}</td>
           </tr>
           {/* Column headers (dates / weeks) — also in tbody, order preserved */}
           <HeadRow data={data} />
@@ -541,7 +779,7 @@ function PipelineCard({ p, data, idx }: { p: Pipeline; data: DashData; idx: numb
 
 function SourceCard({ src, data, editable, onSave, overall, hideSpend }: {
   src: SourceData; data: DashData; editable: boolean; overall?: boolean; hideSpend?: boolean
-  onSave: (dateIso: string, source: string, field: string, value: number) => void
+  onSave: (dateIso: string, source: string, field: string, value: number | null) => void
 }) {
   return (
     <Card data={data} header={
@@ -685,7 +923,7 @@ function EditGroupModal({ group, ungroupedSources, onSave, onClose }: {
 function MergedSourceCard({ group, data, onSave, onDelete, allSources, ungroupedSources, onUpdateGroup }: {
   group: GroupSourceData
   data: DashData
-  onSave: (dateIso: string, source: string, field: string, value: number) => void
+  onSave: (dateIso: string, source: string, field: string, value: number | null) => void
   onDelete: () => void
   allSources: SourceData[]
   ungroupedSources: string[]
@@ -951,7 +1189,7 @@ function MarketingView({ data, excluded, onToggleExcluded, onSave, onSaveRate, o
   data: DashData
   excluded: Set<string>
   onToggleExcluded: (src: string, checked: boolean) => void
-  onSave: (dateIso: string, source: string, field: string, value: number) => void
+  onSave: (dateIso: string, source: string, field: string, value: number | null) => void
   onSaveRate: (dateIso: string, rate: number) => void
   onReload: () => void
 }) {
@@ -1033,6 +1271,9 @@ function MarketingView({ data, excluded, onToggleExcluded, onSave, onSaveRate, o
           )}
         </button>
       </div>
+
+      {/* Автозаполнение расходов рекламы: статус прогона и легенда ячеек */}
+      <AutofillStatus data={data} />
 
       {/* Single shared scroll container for all table cards */}
       <div style={{ overflowX: 'auto' }}>
@@ -1326,7 +1567,7 @@ export default function CrmDashboard() {
     setLoading(false)
   }, [selectedMonth])
 
-  const handleSaveSpend = useCallback(async (dateIso: string, source: string, field: string, value: number) => {
+  const handleSaveSpend = useCallback(async (dateIso: string, source: string, field: string, value: number | null) => {
     await fetch('/api/crm', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

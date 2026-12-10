@@ -1,6 +1,6 @@
 import { sheetValues, updateRanges, appendRow } from './sheets'
 import { serialToDateKey } from './utils'
-import type { SpendMap, RateMap } from './types'
+import type { SpendMap, SpendManualMap, RateMap } from './types'
 
 export const SPEND_SHEET = 'МаркетингРасходы'
 const SHEET = SPEND_SHEET
@@ -17,9 +17,18 @@ export function dateIsoToSerial(iso: string): number {
 }
 
 export async function readSpendMap(): Promise<SpendMap> {
+  return (await readSpendSheet()).map
+}
+
+/**
+ * Расходы и ручные пометки одним чтением. manual — поля, внесённые руками в TaskHub (колонка G),
+ * по ключу «дата|источник»; у повторов ключа пометки складываются.
+ */
+export async function readSpendSheet(): Promise<{ map: SpendMap; manual: SpendManualMap }> {
   let values: (string | number | boolean)[][] = []
-  try { values = await sheetValues(SHEET, 'A2:F') } catch { return {} }
+  try { values = await sheetValues(SHEET, 'A2:G') } catch { return { map: {}, manual: {} } }
   const map: SpendMap = {}
+  const manual: SpendManualMap = {}
   for (const row of values) {
     const dateKey = parseDateKey(row[0])
     const source = String(row[1] ?? '').trim()
@@ -33,8 +42,10 @@ export async function readSpendMap(): Promise<SpendMap> {
       clicks: (Number(row[4]) || 0) || prev.clicks,
       fbLeads: (Number(row[5]) || 0) || prev.fbLeads,
     }
+    const fields = parseManualFields(row[6])
+    if (fields.size) manual[key] = SPEND_FIELDS.filter(f => fields.has(f) || manual[key]?.includes(f))
   }
-  return map
+  return { map, manual }
 }
 
 export async function readRateMap(): Promise<RateMap> {
@@ -80,7 +91,11 @@ export function formatMark(auto: boolean, manual: Set<SpendField>): string {
   return parts.join('; ')
 }
 
-export async function saveSpendValue(dateIso: string, source: string, field: string, value: number): Promise<void> {
+/**
+ * value: null — поле стёрли: пометка «вручную» снимается, и автозаполнение снова ведёт его само
+ * (у дней до него или у каналов без выгрузки остаётся 0).
+ */
+export async function saveSpendValue(dateIso: string, source: string, field: string, value: number | null): Promise<void> {
   if (!SPEND_FIELDS.includes(field as SpendField)) throw new Error(`Unknown field: ${field}`)
   const f = field as SpendField
 
@@ -93,15 +108,17 @@ export async function saveSpendValue(dateIso: string, source: string, field: str
     if (rowDate === dateIso && rowSource === source) {
       const mark = String(rows[i][6] ?? '')
       const manual = parseManualFields(mark)
-      manual.add(f)
+      if (value === null) manual.delete(f)
+      else manual.add(f)
       await updateRanges(SHEET, [
-        { range: `${FIELD_COL[f]}${i + 2}`, values: [[value]] },
+        { range: `${FIELD_COL[f]}${i + 2}`, values: [[value ?? 0]] },
         { range: `G${i + 2}`, values: [[formatMark(/авто/i.test(mark), manual)]] },
       ], 'RAW')
       return
     }
   }
 
+  if (value === null) return
   // Write RAW with date serial so source names starting with "+" aren't interpreted as formulas
   const rowData: (string | number | null)[] = [dateIsoToSerial(dateIso), source, 0, 0, 0, 0, formatMark(false, new Set([f]))]
   rowData[SPEND_FIELDS.indexOf(f) + 2] = value

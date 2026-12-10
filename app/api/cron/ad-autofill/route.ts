@@ -31,7 +31,12 @@ export async function GET(req: NextRequest) {
 
   try {
     const result = await runAdAutofill({ from, dry })
-    if (!dry) for (const month of result.months) revalidateTag(crmCacheTag(month), 'max')
+    if (!dry) {
+      // Статус прогона показывается в разделе текущего месяца, даже если цифры не поменялись
+      const current = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Almaty', year: 'numeric', month: '2-digit' }).format(new Date())
+      const months = new Set([...result.months, result.to.slice(0, 7), current.slice(0, 7)])
+      for (const month of months) revalidateTag(crmCacheTag(month), 'max')
+    }
     if (result.errors.length) console.error('[cron/ad-autofill]', result.errors.join('; '))
     return NextResponse.json(result)
   } catch (e) {

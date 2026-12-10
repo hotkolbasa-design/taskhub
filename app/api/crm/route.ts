@@ -4,6 +4,7 @@ import { revalidateTag } from 'next/cache'
 import { computeDashboardData, getCachedDashboard, getAvailableMonths, crmCacheTag } from '@/lib/crm/compute'
 import { readSnapshot, writeSnapshot, deleteSnapshot } from '@/lib/crm/snapshots'
 import { saveSpendValue, saveRateValue } from '@/lib/crm/spend'
+import { runAdAutofill, AUTOFILL_START, GOOGLE_SOURCE, META_SOURCES } from '@/lib/crm/ad-autofill'
 import { getExcludedSources, saveExcludedSources, saveMergedGroups, saveMonthPlan } from '@/lib/crm/settings'
 import { normalizePlan } from '@/lib/crm/plan'
 import { freezeHunterMonth } from '@/lib/crm/hunters'
@@ -187,8 +188,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true })
     }
     if (action === 'saveSpend') {
-      await saveSpendValue(body.dateIso, body.source, body.field, Number(body.value) || 0)
-      dropCache(String(body.dateIso ?? '').slice(0, 7))
+      // Пустое поле (null) — снять пометку «вручную»: день канала тут же перезаполняется из выгрузки
+      const value = body.value === null || body.value === '' ? null : Number(body.value) || 0
+      const dateIso = String(body.dateIso ?? '')
+      await saveSpendValue(dateIso, body.source, body.field, value)
+      const autoChannel = body.source === GOOGLE_SOURCE || (META_SOURCES as readonly string[]).includes(body.source)
+      if (value === null && autoChannel && dateIso >= AUTOFILL_START && !isDemo()) {
+        await runAdAutofill({ from: dateIso, to: dateIso, saveStatus: false }).catch(e => {
+          console.error('[crm/saveSpend] автозаполнение дня', e instanceof Error ? e.message : e)
+        })
+      }
+      dropCache(dateIso.slice(0, 7))
       return NextResponse.json({ ok: true })
     }
     if (action === 'saveRate') {

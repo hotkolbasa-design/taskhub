@@ -337,6 +337,8 @@ export type DashData = {
   rateMap: Record<string, number>
   plan: MonthPlan
   hunters: HunterStat[]
+  spendManual?: SpendManualMap
+  adAutofill?: AdAutofillStatus | null
   frozen?: boolean
   computedAt?: string   // когда данные посчитаны: ответ может прийти из кэша
 }
@@ -359,6 +361,20 @@ export type GroupSourceData = SourceData & { sources: string[] }
 
 export type SpendMap = Record<string, SpendRecord>
 export type RateMap = Record<string, number>
+/** Поля, внесённые руками в TaskHub, по ключу «дата|источник» (колонка G листа расходов). */
+export type SpendManualMap = Record<string, (keyof SpendRecord)[]>
+
+/** Последний прогон автозаполнения расходов рекламы (K11) — по нему раздел показывает полосу статуса. */
+export type AdAutofillStatus = {
+  at: string                                           // когда прошёл прогон, ISO
+  to: string                                           // по какой день заполняли (вчера на момент прогона)
+  google: { from: string; to: string } | null          // дни, что нашлись в выгрузке
+  meta: { from: string; to: string } | null
+  errors: string[]
+  rateFailed: string[]
+  unassigned: { campaign: string; spent: number; from: string; to: string }[]
+  sources: { google: string[]; meta: string[] }        // каналы, которые заполняются сами
+}
 
 // ── Раздел «Хантеры», вид v2 (макет утверждён 02.12.2026) ──────────────────────────────
 

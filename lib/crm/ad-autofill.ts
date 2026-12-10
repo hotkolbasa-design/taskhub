@@ -5,6 +5,7 @@ import {
   parseDateKey, dateIsoToSerial, parseManualFields, formatMark,
   type SpendField,
 } from './spend'
+import type { AdAutofillStatus } from './types'
 
 /**
  * Автозаполнение «CRM → Маркетинг → Расходы» из выгрузок рекламных кабинетов.
@@ -22,8 +23,9 @@ const META_EXPORT = { id: '1NJvaokxr7dAz_UEpyI4tz4E2wflzQRThs6rzKgPOjfw', sheet:
 // Раньше расходы вносили руками, прошлые месяцы закрыты снимками
 export const AUTOFILL_START = '2026-12-01'
 
-const GOOGLE_SOURCE = 'Googl'
-const META_SOURCES = ['Форма', 'Квиз', 'https://info.globalos.kz/sport', 'ПП'] as const
+// Каналы автозаполнения — имена источников (и групп) на листе «МаркетингРасходы»
+export const GOOGLE_SOURCE = 'Googl'
+export const META_SOURCES = ['Форма', 'Квиз', 'https://info.globalos.kz/sport', 'ПП'] as const
 
 // Слово ищется с начала слова: «форм» не должно сработать на «информ…», «спорт» на «транспорт»,
 // «пп» на «группа». Порядок важен: кампания «Форма (ПП)» — это форма
@@ -65,7 +67,9 @@ export interface AutofillResult {
   duplicatesCleared: number
   manualKept: number
   rates: { date: string; rate: number }[]
-  unassigned: { campaign: string; spent: number }[]
+  rateFailed: string[]             // дни, на которые Нацбанк не ответил: на экране — рыночный курс
+  unassigned: { campaign: string; spent: number; from: string; to: string }[]
+  sources: { google: string[]; meta: string[] }
   skippedMonths: string[]          // закрыты снимком
   months: string[]                 // затронутые месяцы — для сброса кэша
   errors: string[]
@@ -105,10 +109,12 @@ function columns<K extends string>(header: Cell[], want: Record<K, string>, what
   return out
 }
 
+interface Unassigned { spent: number; from: string; to: string }
+
 interface Parsed {
   totals: Map<string, Values>     // `${дата}|${источник}`
   covered: string[]               // дни, за которые выгрузка отвечает (между первым и последним днём в ней)
-  unassigned: Map<string, number>
+  unassigned: Map<string, Unassigned>
 }
 
 function parseGoogle(rows: Cell[][], from: string, to: string): Parsed {
@@ -143,7 +149,7 @@ function parseMeta(rows: Cell[][], from: string, to: string): Parsed {
     clicks: 'Клики по ссылке', siteLeads: 'Лиды сайта (Meta)', formLeads: 'Лиды форм (Meta)',
   }, 'Выгрузка Meta')
   const totals = new Map<string, Values>()
-  const unassigned = new Map<string, number>()
+  const unassigned = new Map<string, Unassigned>()
   let first = '', last = ''
   for (const r of rows.slice(1)) {
     const date = parseDateKey(r[col.date])
@@ -154,7 +160,13 @@ function parseMeta(rows: Cell[][], from: string, to: string): Parsed {
     const campaign = String(r[col.campaign] ?? '').trim()
     const source = metaChannel(campaign)
     if (!source) {
-      unassigned.set(campaign, (unassigned.get(campaign) ?? 0) + num(r[col.spent]))
+      const spent = num(r[col.spent])
+      if (spent <= 0) continue
+      const u = unassigned.get(campaign) ?? { spent: 0, from: date, to: date }
+      u.spent += spent
+      if (date < u.from) u.from = date
+      if (date > u.to) u.to = date
+      unassigned.set(campaign, u)
       continue
     }
     const key = `${date}|${source}`
@@ -179,6 +191,30 @@ function rounded(v: Values): Values {
 
 const same = (a: number, b: number) => Math.abs(a - b) < 0.005
 
+/** Статус последнего прогона (K11). Записи до 10.12.2026 не знали каналов и дат кампаний — подставляются. */
+export async function readAdAutofillStatus(): Promise<AdAutofillStatus | null> {
+  try {
+    const values = await sheetValues(SPEND_SHEET, 'K11:L11')
+    if (values[0]?.[0] !== 'adAutofill' || !values[0]?.[1]) return null
+    const raw = JSON.parse(String(values[0][1])) as Partial<AutofillResult>
+    if (!raw.at || !raw.to) return null
+    return {
+      at: raw.at,
+      to: raw.to,
+      google: raw.google ?? null,
+      meta: raw.meta ?? null,
+      errors: raw.errors ?? [],
+      rateFailed: raw.rateFailed ?? [],
+      unassigned: (raw.unassigned ?? [])
+        .filter(u => u.spent > 0)
+        .map(u => ({ campaign: u.campaign, spent: u.spent, from: u.from ?? raw.from ?? raw.to!, to: u.to ?? raw.to! })),
+      sources: raw.sources ?? { google: [GOOGLE_SOURCE], meta: [...META_SOURCES] },
+    }
+  } catch {
+    return null
+  }
+}
+
 /** Официальный курс Нацбанка РК на дату. На выходные отдаёт курс пятницы. */
 export async function nationalBankUsd(dateIso: string): Promise<number> {
   const [y, m, d] = dateIso.split('-')
@@ -194,11 +230,18 @@ export async function nationalBankUsd(dateIso: string): Promise<number> {
   return rate
 }
 
-export async function runAdAutofill(opts: { from?: string; dry?: boolean; now?: Date } = {}): Promise<AutofillResult> {
+/**
+ * saveStatus: false — разовый перезапуск части дней (поле вернули к автозаполнению): статус прогона
+ * в K11 не перезаписывается, иначе раздел решит, что данные есть только по этот день.
+ */
+export async function runAdAutofill(
+  opts: { from?: string; to?: string; dry?: boolean; now?: Date; saveStatus?: boolean } = {},
+): Promise<AutofillResult> {
   const now = opts.now ?? new Date()
   const today = almatyToday(now)
   // Сегодняшний день в выгрузке Meta неполный — берём по вчера
-  const to = addDays(today, -1)
+  const yesterday = addDays(today, -1)
+  const to = opts.to && opts.to < yesterday ? opts.to : yesterday
   const from = opts.from && opts.from > AUTOFILL_START ? opts.from : AUTOFILL_START
   const dry = Boolean(opts.dry)
   const errors: string[] = []
@@ -206,7 +249,8 @@ export async function runAdAutofill(opts: { from?: string; dry?: boolean; now?: 
   const result: AutofillResult = {
     at: now.toISOString(), dry, from, to, google: null, meta: null,
     updated: 0, appended: 0, duplicatesCleared: 0, manualKept: 0,
-    rates: [], unassigned: [], skippedMonths: [], months: [], errors,
+    rates: [], rateFailed: [], unassigned: [], skippedMonths: [], months: [], errors,
+    sources: { google: [GOOGLE_SOURCE], meta: [...META_SOURCES] },
   }
   if (from > to) return result
 
@@ -229,8 +273,8 @@ export async function runAdAutofill(opts: { from?: string; dry?: boolean; now?: 
       const p = pl.parse(pl.rows, from, to)
       parsed.push({ parsed: p, sources: pl.sources })
       if (p.covered.length) result[pl.key] = { from: p.covered[0], to: p.covered[p.covered.length - 1] }
-      for (const [campaign, spent] of p.unassigned) {
-        result.unassigned.push({ campaign, spent: Math.round(spent * 100) / 100 })
+      for (const [campaign, u] of p.unassigned) {
+        result.unassigned.push({ campaign, spent: Math.round(u.spent * 100) / 100, from: u.from, to: u.to })
       }
     } catch (e) {
       errors.push(e instanceof Error ? e.message : String(e))
@@ -327,6 +371,7 @@ export async function runAdAutofill(opts: { from?: string; dry?: boolean; now?: 
     const chunk = needRate.slice(i, i + 5)
     const got = await Promise.all(chunk.map(d => nationalBankUsd(d).then(rate => ({ date: d, rate })).catch(e => {
       errors.push(e instanceof Error ? e.message : String(e))
+      result.rateFailed.push(d)
       return null
     })))
     for (const g of got) if (g) result.rates.push(g)
@@ -348,10 +393,13 @@ export async function runAdAutofill(opts: { from?: string; dry?: boolean; now?: 
     return result
   }
 
-  await appendRows(SPEND_SHEET, appends, 'RAW')
-  // Статус прогона — в настройках листа, рядом с остальными (K1–K10): его показывает раздел
-  const status = { ...result, changes: undefined }
-  updates.push({ range: 'K11:L11', values: [['adAutofill', JSON.stringify(status)]] })
-  await updateRanges(SPEND_SHEET, updates, 'RAW')
+  if (appends.length) await appendRows(SPEND_SHEET, appends, 'RAW')
+  // Статус прогона — в настройках листа, рядом с остальными (K1–K10): по нему раздел показывает
+  // полосу «заполняется само» или что пошло не так
+  if (opts.saveStatus !== false) {
+    const status = { ...result, changes: undefined }
+    updates.push({ range: 'K11:L11', values: [['adAutofill', JSON.stringify(status)]] })
+  }
+  if (updates.length) await updateRanges(SPEND_SHEET, updates, 'RAW')
   return result
 }

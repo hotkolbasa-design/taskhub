@@ -3,7 +3,8 @@ import { readSheetRows } from './read-sheet'
 import { loadPipelineDefinitions, buildPipelineStats } from './pipelines'
 import { buildMarketingStats, buildHunterStats, buildDropAfterRequestMap, requestLeadIds, requestStageFilter } from './marketing'
 import { loadRequestVerdicts } from './request-check'
-import { readSpendMap, readRateMap } from './spend'
+import { readSpendSheet, readRateMap } from './spend'
+import { readAdAutofillStatus } from './ad-autofill'
 import { getMergedGroups, getMonthPlans, getHunters } from './settings'
 import { DEFAULT_PLAN } from './plan'
 import { getMonthDays, getWeekGroups, formatDay, formatWeek } from './utils'
@@ -59,17 +60,19 @@ export async function computeDashboardData(monthKey: string): Promise<DashData> 
   // Fetch all data in parallel (including auto exchange rate)
   // Прошлые месяцы живут снапшотами: 3-го числа их фиксирует /api/cron/freeze,
   // 4-го скрипт Битрикса уносит строки в архив. Здесь — только рабочие листы
-  const [pipelineDefs, leadsRows, dealsRows, spendMap, rateMap, groups, autoRate, monthPlans, hunterList] = await Promise.all([
+  const [pipelineDefs, leadsRows, dealsRows, spendSheet, rateMap, groups, autoRate, monthPlans, hunterList, adAutofill] = await Promise.all([
     loadPipelineDefinitions(),
     readSheetRows('Лиды'),
     readSheetRows('Сделки'),
-    readSpendMap(),
+    readSpendSheet(),
     readRateMap(),
     getMergedGroups(),
     fetchUsdKztRate(),
     getMonthPlans(),
     getHunters(),
+    readAdAutofillStatus(),
   ])
+  const spendMap = spendSheet.map
 
   const plan = monthPlans[monthKey] ?? DEFAULT_PLAN
 
@@ -106,6 +109,8 @@ export async function computeDashboardData(monthKey: string): Promise<DashData> 
     hunters,
     rateMap,
     plan,
+    spendManual: Object.fromEntries(Object.entries(spendSheet.manual).filter(([k]) => k.startsWith(monthKey))),
+    adAutofill,
     computedAt: new Date().toISOString(),  // из кэша придёт время расчёта, а не ответа
   }
 }
