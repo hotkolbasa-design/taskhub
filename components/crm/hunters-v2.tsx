@@ -8,6 +8,7 @@ import type { Hunter, HunterReport, NbData } from '@/lib/crm/types'
 import type { HvPatch } from '@/lib/crm/hunters-v2'
 import { renderHunters2 } from '@/lib/crm/hunters-v2-view'
 import { attachHunters2 } from './hunters-v2-behaviour'
+import { useReloadOnDeploy } from '@/components/common/use-reload-on-deploy'
 import { INTL_LOCALE, t } from '@/lib/i18n'
 import './hunters-v2.css'
 
@@ -80,35 +81,38 @@ export function HuntersV2({ monthKey }: { monthKey: string }) {
     return () => { alive = false }
   }, [monthKey, applyNb])
 
+  // человек печатает или открыт список — ни данные, ни страницу не трогаем, чтобы не сбить ввод
+  const busy = useCallback(() => {
+    const root = rootRef.current
+    const el = document.activeElement
+    return !!root?.querySelector('.hv2-pop:not([hidden])')
+      || (!!root?.contains(el) && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement))
+  }, [])
+
   // Хантеры держат раздел открытым весь день: идущий месяц подтягивается сам раз в пять минут и при возврате
-  // на вкладку. Пока человек печатает или открыт список — не трогаем, чтобы не сбить ввод
+  // на вкладку, а после выкатки вкладка переходит на новую сборку сама
+  useReloadOnDeploy(busy)
   const computedAt = report?.computedAt
   const liveMonth = !!report && report.monthKey >= report.today.slice(0, 7)
   useEffect(() => {
     if (!computedAt || !liveMonth) return
-    let busy = false
+    let running = false
     let alive = true
     const tick = async () => {
-      if (busy || document.hidden || Date.now() - Date.parse(computedAt) < REFRESH_MS) return
-      const root = rootRef.current
-      const typing = () => {
-        const el = document.activeElement
-        return !!root?.querySelector('.hv2-pop:not([hidden])')
-          || (!!root?.contains(el) && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement))
-      }
-      if (typing()) return
-      busy = true
+      if (running || document.hidden || Date.now() - Date.parse(computedAt) < REFRESH_MS) return
+      if (busy()) return
+      running = true
       try {
         const next = await fetchReport(monthKey, false)
-        if (alive && !typing()) { rememberFocus(); setReport(next) }
+        if (alive && !busy()) { rememberFocus(); setReport(next) }
         const nbNext = await fetchNewBase(monthKey, false)
-        if (alive && !typing()) { rememberFocus(); setNb(nbNext) }
-      } catch {} finally { busy = false }
+        if (alive && !busy()) { rememberFocus(); setNb(nbNext) }
+      } catch {} finally { running = false }
     }
     const timer = setInterval(tick, 60_000)
     document.addEventListener('visibilitychange', tick)
     return () => { alive = false; clearInterval(timer); document.removeEventListener('visibilitychange', tick) }
-  }, [monthKey, computedAt, liveMonth])
+  }, [monthKey, computedAt, liveMonth, busy])
 
   const save = useCallback(async (patch: HvPatch): Promise<boolean> => {
     try {

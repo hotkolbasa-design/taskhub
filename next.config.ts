@@ -9,6 +9,9 @@ const nextConfig: NextConfig = {
   // Демо-сайт только для чтения (lib/demo/read-only.ts): браузерному клиенту Supabase признак
   // нужен на этапе сборки. У прода DEMO_MODE не задан — значение пустое.
   env: {
+    // Коммит сборки — вкладка сверяет его с /api/version и после выкатки перезагружается сама
+    // (components/common/use-reload-on-deploy.ts)
+    TASKHUB_BUILD_COMMIT: process.env.VERCEL_GIT_COMMIT_SHA ?? '',
     TASKHUB_DEMO_READ_ONLY: process.env.DEMO_MODE === '1' && process.env.DEMO_WRITABLE !== '1' ? '1' : '',
   },
   experimental: {
