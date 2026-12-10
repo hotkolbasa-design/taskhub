@@ -57,6 +57,40 @@ export async function updateRange(
   })
 }
 
+/** Несколько диапазонов одного листа одним запросом: автозаполнение рекламы правит десятки строк разом. */
+export async function updateRanges(
+  name: string,
+  data: { range: string; values: (string | number | null)[][] }[],
+  inputOption: 'USER_ENTERED' | 'RAW' = 'USER_ENTERED',
+): Promise<void> {
+  if (!data.length) return
+  if (isDemo()) { assertDemoWritable(); for (const d of data) demoWrite(name, d.range, d.values); return }
+  const sheets = getClient()
+  await sheets.spreadsheets.values.batchUpdate({
+    spreadsheetId: ID(),
+    requestBody: {
+      valueInputOption: inputOption,
+      data: data.map(d => ({ range: `'${name}'!${d.range}`, values: d.values })),
+    },
+  })
+}
+
+/** Несколько строк в конец таблицы, начинающейся в A1, одним запросом. */
+export async function appendRows(
+  name: string,
+  rows: (string | number | null)[][],
+  inputOption: 'USER_ENTERED' | 'RAW' = 'USER_ENTERED',
+): Promise<void> {
+  if (!rows.length) return
+  if (isDemo()) { assertDemoWritable(); for (const r of rows) demoAppend(name, r); return }
+  const sheets = getClient()
+  await sheets.spreadsheets.values.append({
+    spreadsheetId: ID(),
+    range: `'${name}'!A1`,
+    valueInputOption: inputOption,
+    requestBody: { values: rows },
+  })
+}
 
 export async function appendRow(name: string, values: (string | number | null)[], inputOption: 'USER_ENTERED' | 'RAW' = 'USER_ENTERED'): Promise<void> {
   if (isDemo()) { assertDemoWritable(); return demoAppend(name, values) }

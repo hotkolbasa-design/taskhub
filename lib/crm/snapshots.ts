@@ -24,6 +24,11 @@ async function findRow(monthKey: string): Promise<number> {
   return -1
 }
 
+/** Месяц закрыт снимком: экран берёт цифры из него, правка рабочих листов ничего не изменит. */
+export async function hasSnapshot(monthKey: string): Promise<boolean> {
+  return (await findRow(monthKey)) > 0
+}
+
 export async function readSnapshot(monthKey: string): Promise<Record<string, unknown> | null> {
   let values: (string | number | boolean)[][] = []
   // Read from row 1 so we don't miss data written to the first row

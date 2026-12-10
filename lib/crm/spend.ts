@@ -1,16 +1,17 @@
-import { sheetValues, updateCell, appendRow } from './sheets'
+import { sheetValues, updateRanges, appendRow } from './sheets'
 import { serialToDateKey } from './utils'
 import type { SpendMap, RateMap } from './types'
 
-const SHEET = 'МаркетингРасходы'
+export const SPEND_SHEET = 'МаркетингРасходы'
+const SHEET = SPEND_SHEET
 
-function parseDateKey(raw: string | number | boolean): string {
+export function parseDateKey(raw: string | number | boolean | undefined): string {
   if (typeof raw === 'number' && raw >= 1) return serialToDateKey(raw)
   if (typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw
   return ''
 }
 
-function dateIsoToSerial(iso: string): number {
+export function dateIsoToSerial(iso: string): number {
   const [y, m, d] = iso.split('-').map(Number)
   return Math.round(Date.UTC(y, m - 1, d) / 86400000 + 25569)
 }
@@ -48,28 +49,62 @@ export async function readRateMap(): Promise<RateMap> {
   return map
 }
 
-const FIELD_COL: Record<string, number> = { spent: 3, impressions: 4, clicks: 5, fbLeads: 6 }
-const COL_LETTER = ['', 'A', 'B', 'C', 'D', 'E', 'F']
+export type SpendField = 'spent' | 'impressions' | 'clicks' | 'fbLeads'
+export const SPEND_FIELDS: SpendField[] = ['spent', 'impressions', 'clicks', 'fbLeads']
+const FIELD_COL: Record<SpendField, string> = { spent: 'C', impressions: 'D', clicks: 'E', fbLeads: 'F' }
+
+/**
+ * Колонка G — кто заполнил строку: «авто» ставит автозаполнение из выгрузок рекламных кабинетов,
+ * «вручную: Клики, Лиды» — правка в TaskHub. Поля из «вручную» автозаполнение не перезаписывает.
+ */
+const FIELD_MARK: Record<SpendField, string> = { spent: 'Потрачено', impressions: 'Показы', clicks: 'Клики', fbLeads: 'Лиды' }
+export const MARK_HEADER = 'Заполнено'
+export const MARK_DUPLICATE = 'дубль'
+
+export function parseManualFields(mark: unknown): Set<SpendField> {
+  const out = new Set<SpendField>()
+  const m = String(mark ?? '').match(/вручную:\s*([^;]*)/i)
+  if (!m) return out
+  for (const part of m[1].split(',')) {
+    const field = SPEND_FIELDS.find(f => FIELD_MARK[f].toLowerCase() === part.trim().toLowerCase())
+    if (field) out.add(field)
+  }
+  return out
+}
+
+export function formatMark(auto: boolean, manual: Set<SpendField>): string {
+  const parts: string[] = []
+  if (auto) parts.push('авто')
+  const fields = SPEND_FIELDS.filter(f => manual.has(f))
+  if (fields.length) parts.push(`вручную: ${fields.map(f => FIELD_MARK[f]).join(', ')}`)
+  return parts.join('; ')
+}
 
 export async function saveSpendValue(dateIso: string, source: string, field: string, value: number): Promise<void> {
-  const col = FIELD_COL[field]
-  if (!col) throw new Error(`Unknown field: ${field}`)
+  if (!SPEND_FIELDS.includes(field as SpendField)) throw new Error(`Unknown field: ${field}`)
+  const f = field as SpendField
 
   let rows: (string | number | boolean)[][] = []
-  try { rows = await sheetValues(SHEET, 'A2:B') } catch {}
+  try { rows = await sheetValues(SHEET, 'A2:G') } catch {}
 
   for (let i = 0; i < rows.length; i++) {
     const rowDate = parseDateKey(rows[i][0])
     const rowSource = String(rows[i][1] ?? '').trim()
     if (rowDate === dateIso && rowSource === source) {
-      await updateCell(SHEET, `${COL_LETTER[col]}${i + 2}`, value)
+      const mark = String(rows[i][6] ?? '')
+      const manual = parseManualFields(mark)
+      manual.add(f)
+      await updateRanges(SHEET, [
+        { range: `${FIELD_COL[f]}${i + 2}`, values: [[value]] },
+        { range: `G${i + 2}`, values: [[formatMark(/авто/i.test(mark), manual)]] },
+      ], 'RAW')
       return
     }
   }
 
   // Write RAW with date serial so source names starting with "+" aren't interpreted as formulas
-  const rowData: (string | number | null)[] = [dateIsoToSerial(dateIso), source, 0, 0, 0, 0]
-  rowData[col - 1] = value
+  const rowData: (string | number | null)[] = [dateIsoToSerial(dateIso), source, 0, 0, 0, 0, formatMark(false, new Set([f]))]
+  rowData[SPEND_FIELDS.indexOf(f) + 2] = value
   await appendRow(SHEET, rowData, 'RAW')
 }
 
@@ -77,13 +112,18 @@ export async function saveRateValue(dateIso: string, rate: number): Promise<void
   let rows: (string | number | boolean)[][] = []
   try { rows = await sheetValues(SHEET, 'H2:I') } catch {}
 
+  let free = -1
   for (let i = 0; i < rows.length; i++) {
     const rowDate = parseDateKey(rows[i][0])
     if (rowDate === dateIso) {
-      await updateCell(SHEET, `I${i + 2}`, rate)
+      await updateRanges(SHEET, [{ range: `I${i + 2}`, values: [[rate]] }], 'RAW')
       return
     }
+    if (free < 0 && !rows[i][0] && !rows[i][1]) free = i
   }
 
-  await appendRow(SHEET, [dateIsoToSerial(dateIso), rate], 'RAW')
+  // Не appendRow: values.append с адресом A1 кладёт строку в A:B, к расходам. Так курс
+  // июля–октября 2026 оказался в колонках «Дата | Источник» и в расчёт не попал
+  const row = (free >= 0 ? free : rows.length) + 2
+  await updateRanges(SHEET, [{ range: `H${row}:I${row}`, values: [[dateIsoToSerial(dateIso), rate]] }], 'RAW')
 }

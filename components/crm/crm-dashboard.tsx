@@ -327,7 +327,13 @@ function SpendInput({ initialValue, onSave, suffix }: { initialValue: number; on
       <input type="number" value={val} placeholder="0"
         onChange={e => setVal(e.target.value)}
         onFocus={() => { focusedRef.current = true }}
-        onBlur={() => { focusedRef.current = false; onSave(Number(val) || 0) }}
+        // Только изменённое: сохранение помечает поле «вручную», и автозаполнение рекламы
+        // перестаёт его обновлять — простой клик по ячейке не должен её «замораживать»
+        onBlur={() => {
+          focusedRef.current = false
+          const next = Number(val) || 0
+          if (Math.abs(next - (initialValue || 0)) > 1e-9) onSave(next)
+        }}
         className="crm-input"
         style={{ WebkitAppearance: 'none', MozAppearance: 'textfield', paddingRight: suffix ? 20 : undefined } as React.CSSProperties}
       />
