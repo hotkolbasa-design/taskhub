@@ -1704,7 +1704,7 @@ export default function CrmDashboard() {
               cursor: 'pointer',
             }}
           >
-            {tc('crm', id === 'obzor' ? 'Обзор' : id === 'plan' ? 'План' : id === 'hantery' ? 'Хантеры' : id === 'kanaly' ? 'Каналы' : id === 'voronki' ? 'Воронки' : id === 'marketing' ? 'Маркетинг' : 'Ученики')}
+            {tc('crm', id === 'obzor' ? 'Обзор' : id === 'plan' ? 'План' : id === 'hantery' ? 'Хантеры' : id === 'kanaly' ? 'Каналы' : id === 'voronki' ? 'Воронки CRM' : id === 'marketing' ? 'Маркетинг' : 'Ученики')}
           </button>
         ))}
       </div>

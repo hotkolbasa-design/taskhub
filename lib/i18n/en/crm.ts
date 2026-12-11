@@ -35,7 +35,7 @@ export const crm: Record<string, string> = {
   'crm|План': 'Plan',
   'crm|Хантеры': 'SDRs',
   'crm|Каналы': 'Channels',
-  'crm|Воронки': 'Pipelines',
+  'crm|Воронки CRM': 'CRM pipelines',
   'crm|Маркетинг': 'Marketing',
   'crm|Ученики': 'Students',
   'Пересчитать сейчас': 'Recalculate now',
