@@ -13,11 +13,11 @@ const HTML_HEADERS = {
   'Referrer-Policy': 'no-referrer',
 }
 
-export function message(text: string, status: number) {
+export function message(text: string, status: number, title = 'Подсказчик хантера') {
   const safe = text.replace(/&/g, '&amp;').replace(/</g, '&lt;')
   return new Response(
     `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
-      `<title>Подсказчик хантера</title><p style="font-family:sans-serif;padding:24px">${safe}</p>`,
+      `<title>${title}</title><p style="font-family:sans-serif;padding:24px">${safe}</p>`,
     { status, headers: HTML_HEADERS },
   )
 }

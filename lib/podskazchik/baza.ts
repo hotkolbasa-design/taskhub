@@ -20,9 +20,9 @@ export function client() {
   return google.sheets({ version: 'v4', auth })
 }
 
-type Row = Record<string, string>
+export type Row = Record<string, string>
 
-function rows(values: unknown[][] | undefined): Row[] {
+export function rows(values: unknown[][] | undefined): Row[] {
   if (!values || values.length < 2) return []
   const head = values[0].map(v => String(v ?? '').trim())
   return values.slice(1)
@@ -30,7 +30,7 @@ function rows(values: unknown[][] | undefined): Row[] {
     .filter(r => Object.values(r).some(Boolean))
 }
 
-const lines = (s: string) => s.split('\n').map(x => x.trim()).filter(Boolean)
+export const lines = (s: string) => s.split('\n').map(x => x.trim()).filter(Boolean)
 
 export type Hunter = { name: string; code: string }
 

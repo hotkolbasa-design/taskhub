@@ -12,6 +12,8 @@ import { canAccessCrm } from '@/lib/utils/crm-access'
 import ProfileModal from '@/components/profile-modal'
 import { t } from '@/lib/i18n'
 
+type NavItem = { href: string; label: string; icon?: ReactNode; newTab?: boolean; sub?: NavItem[] }
+
 type Profile = {
   full_name: string | null
   login: string | null
@@ -42,18 +44,16 @@ const crmItem = {
   ),
 }
 
-// Открывается в новой вкладке: хантер держит подсказчик рядом с Битриксом во время звонка
-const podskazchikItem = {
-  href: '/podskazchik',
-  label: t('Подсказчик'),
-  newTab: true,
-  icon: (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-      <path d="M2.5 3.5a1 1 0 011-1h9a1 1 0 011 1v6a1 1 0 01-1 1H7l-3 2.5v-2.5h-.5a1 1 0 01-1-1v-6z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"/>
-      <path d="M5.5 6h5M5.5 8h3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
-    </svg>
-  ),
-}
+// Раздел «Скрипты»: заголовок и два подпункта, оба в новой вкладке — скрипт держат рядом со звонком.
+// «Хантеров» — подсказчик хантера (адрес /podskazchik прежний), «Эксперта» — скрипт консультации.
+const skriptyIcon = (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+    <path d="M2.5 3.5a1 1 0 011-1h9a1 1 0 011 1v6a1 1 0 01-1 1H7l-3 2.5v-2.5h-.5a1 1 0 01-1-1v-6z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"/>
+    <path d="M5.5 6h5M5.5 8h3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
+  </svg>
+)
+const skriptyHanteryItem = { href: '/podskazchik', label: t('Хантеров'), newTab: true }
+const skriptyEkspertItem = { href: '/skripty/ekspert', label: t('Эксперта'), newTab: true }
 
 const predlozheniyaItem = {
   href: '/predlozheniya',
@@ -178,7 +178,7 @@ const TYPE_LABEL: Record<string, string> = {
   chat_complaint_resolved: t('Ответ по чужому чату'),
 }
 
-export default function SidebarNav({ profile, demo = false }: { profile: Profile | null; demo?: boolean }) {
+export default function SidebarNav({ profile, demo = false, ekspert = false }: { profile: Profile | null; demo?: boolean; ekspert?: boolean }) {
   const pathname = usePathname()
   const router = useRouter()
 
@@ -337,12 +337,40 @@ export default function SidebarNav({ profile, demo = false }: { profile: Profile
       <nav className="flex-1 px-3 py-4 flex flex-col gap-0.5">
         {(() => {
           const isAdmin = profile?.role === 'admin'
+          const crm = canAccessCrm(profile ?? {})
+          const skripty = demo ? [] : [...(crm ? [skriptyHanteryItem] : []), ...(ekspert ? [skriptyEkspertItem] : [])]
+          const skriptyGroup = skripty.length ? [{ href: '#skripty', label: t('Скрипты'), icon: skriptyIcon, sub: skripty }] : []
           const extra = [
-            ...(canAccessCrm(profile ?? {}) ? (demo ? [crmItem] : [crmItem, podskazchikItem, predlozheniyaItem]) : []),
+            ...(crm ? [crmItem] : []),
+            ...skriptyGroup,
+            ...(crm && !demo ? [predlozheniyaItem] : []),
             ...(isAdmin ? [adminItem] : []),
           ]
-          return [...navItems, ...extra] as { href: string; label: string; icon: ReactNode; newTab?: boolean }[]
-        })().map(({ href, label, icon, newTab }) => {
+          return [...navItems, ...extra] as NavItem[]
+        })().map(({ href, label, icon, newTab, sub }) => {
+          if (sub) return (
+            <div key={href}>
+              <div className="flex items-center gap-3 px-3 py-2 text-sm" style={{ color: 'var(--text2)' }}>
+                {icon}
+                {label}
+              </div>
+              {sub.map(s => (
+                <Link
+                  key={s.href}
+                  href={s.href}
+                  target="_blank"
+                  rel="noopener"
+                  prefetch={false}
+                  className="flex items-center pl-10 pr-3 py-1.5 rounded-lg text-sm transition-colors"
+                  style={{ color: 'var(--text2)' }}
+                  onMouseEnter={e => { e.currentTarget.style.background = 'rgba(255,255,255,0.05)' }}
+                  onMouseLeave={e => { e.currentTarget.style.background = 'transparent' }}
+                >
+                  {s.label}
+                </Link>
+              ))}
+            </div>
+          )
           const isActive = pathname === href || (href !== '/dashboard' && pathname.startsWith(href))
           return (
             <Link

@@ -6,12 +6,12 @@ import { getBaza, message, respond, respondPost } from '@/lib/podskazchik/handle
 export async function GET(req: Request) {
   const p = new URL(req.url).searchParams
   const code = (p.get('h') ?? '').trim()
-  if (!/^[A-Za-z0-9]{6,32}$/.test(code)) return message('Откройте подсказчик через TaskHub: раздел «Подсказчик».', 400)
+  if (!/^[A-Za-z0-9]{6,32}$/.test(code)) return message('Откройте подсказчик через TaskHub: раздел «Скрипты» → «Хантеров».', 400)
 
   const baza = await getBaza(p.get('fresh') === '1')
   if (baza instanceof Response) return baza
   const hunter = baza.hunters.find(h => h.code === code)
-  if (!hunter) return message('Ссылка не действует. Откройте подсказчик через TaskHub: раздел «Подсказчик».', 403)
+  if (!hunter) return message('Ссылка не действует. Откройте подсказчик через TaskHub: раздел «Скрипты» → «Хантеров».', 403)
   return respond(p, baza, { ...hunter, tester: hunter.name === 'Тест' })
 }
 

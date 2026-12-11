@@ -15,8 +15,9 @@ export async function proxy(request: NextRequest) {
     try {
       const { data: { user } } = await supabase.auth.getUser()
       if (!user) {
-        // Вернуть на подсказчик после входа — хантеры держат эту ссылку в закладках
-        const next = pathname === '/podskazchik' ? '?next=/podskazchik' : ''
+        // Вернуть на скрипт после входа — хантеры и эксперты держат эти ссылки в закладках
+        const back = pathname === '/podskazchik' || pathname === '/skripty' || pathname.startsWith('/skripty/')
+        const next = back ? '?next=' + pathname : ''
         return NextResponse.redirect(new URL('/login' + next, request.url))
       }
     } catch {
