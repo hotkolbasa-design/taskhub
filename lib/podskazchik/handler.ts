@@ -39,7 +39,8 @@ export async function getBaza(fresh: boolean): Promise<Baza | Response> {
 // who.code — код из ссылки (вход по коду) или '' (вход через аккаунт: страница шлёт запросы без h=)
 // who.tester — админ TaskHub или вход «Тест»: видят скрипт v2, пока в «Настройках» скрипт_v2 = тест
 // who.editor — может править тексты со страницы (только вход под аккаунтом, см. redaktor.ts)
-export async function respond(p: URLSearchParams, baza: Baza, who: { name: string; code: string; id?: string; tester?: boolean; editor?: boolean }) {
+// who.skripty — какие скрипты человеку открыты ('hantery', 'ekspert'): больше одного — в шапке переключатель
+export async function respond(p: URLSearchParams, baza: Baza, who: { name: string; code: string; id?: string; tester?: boolean; editor?: boolean; skripty?: string[] }) {
   const lang = p.get('lang') === 'kz' ? 'kz' : 'ru'
 
   const log = p.get('log')
@@ -78,7 +79,7 @@ export async function respond(p: URLSearchParams, baza: Baza, who: { name: strin
   void _hunters
   const mode = (baza.nastroyki['скрипт_v2'] ?? '').toLowerCase()
   const v2show = etapy_v2.length > 0 && (mode === 'все' || (mode === 'тест' && !!who.tester))
-  const payload = JSON.stringify({ ...data, etapy_v2: v2show ? etapy_v2 : [], v2show, v2test: mode !== 'все', hunter: { name: who.name, code: who.code }, ai, editor: !!who.editor })
+  const payload = JSON.stringify({ ...data, etapy_v2: v2show ? etapy_v2 : [], v2show, v2test: mode !== 'все', hunter: { name: who.name, code: who.code }, ai, editor: !!who.editor, skripty: who.skripty ?? [] })
     .replace(/</g, '\\u003c')
   return new Response(PAGE_HTML.replace('/*DATA*/null/*END*/', payload), { status: 200, headers: HTML_HEADERS })
 }

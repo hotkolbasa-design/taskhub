@@ -5,6 +5,7 @@ import { createClient } from '@/lib/supabase/server'
 import { canAccessCrm } from '@/lib/utils/crm-access'
 import { getBaza, message, respond, respondPost } from '@/lib/podskazchik/handler'
 import { isEditor } from '@/lib/podskazchik/redaktor'
+import { isEkspert } from '@/lib/skripty/dostup'
 
 async function whoAmI() {
   const supabase = await createClient()
@@ -20,6 +21,7 @@ async function whoAmI() {
   return {
     id: profile.id as string, name: profile.full_name || profile.login || 'без имени', code: '', tester: profile.role === 'admin',
     editor: await isEditor(profile, user.email),
+    skripty: ['hantery', ...((await isEkspert(profile, user.email)) ? ['ekspert'] : [])],
   }
 }
 

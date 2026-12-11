@@ -4,6 +4,7 @@
 // Страница самостоятельная, как подсказчик хантера: эксперт держит её во вкладке рядом с видеозвонком.
 import { createClient } from '@/lib/supabase/server'
 import { isDemo } from '@/lib/demo/mode'
+import { canAccessCrm } from '@/lib/utils/crm-access'
 import { message } from '@/lib/podskazchik/handler'
 import { isEkspert } from '@/lib/skripty/dostup'
 import { loadEkspert, writeEkspertLog } from '@/lib/skripty/ekspert-baza'
@@ -29,7 +30,7 @@ export async function GET(req: Request) {
   if (!user) return Response.redirect(new URL('/login?next=/skripty/ekspert', req.url), 307)
   const { data: profile } = await supabase
     .from('profiles')
-    .select('full_name, login, role, status')
+    .select('full_name, login, role, status, position, department')
     .eq('id', user.id)
     .maybeSingle()
   if (!profile || profile.status !== 'active' || !(await isEkspert(profile, user.email))) {
@@ -55,6 +56,7 @@ export async function GET(req: Request) {
   } catch {
     return message('Тексты скрипта временно недоступны, обновите страницу через минуту.', 502, TITLE)
   }
-  const payload = JSON.stringify(baza).replace(/</g, '\\u003c')
+  const skripty = [...(canAccessCrm(profile) ? ['hantery'] : []), 'ekspert']
+  const payload = JSON.stringify({ ...baza, skripty }).replace(/</g, '\\u003c')
   return new Response(EKSPERT_PAGE.replace('/*DATA*/null/*END*/', payload), { status: 200, headers: HTML_HEADERS })
 }

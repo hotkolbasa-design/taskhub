@@ -13,8 +13,6 @@ export const common: Record<string, string> = {
   'Пользователи': 'Users',
   'Уведомления': 'Notifications',
   'Скрипты': 'Scripts',
-  'Хантеров': 'Callers',
-  'Эксперта': 'Consultant',
   'Предложения': 'Suggestions',
   'Выйти': 'Sign out',
   'Профиль': 'Profile',

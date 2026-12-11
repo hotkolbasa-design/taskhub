@@ -12,7 +12,7 @@ import { canAccessCrm } from '@/lib/utils/crm-access'
 import ProfileModal from '@/components/profile-modal'
 import { t } from '@/lib/i18n'
 
-type NavItem = { href: string; label: string; icon?: ReactNode; newTab?: boolean; sub?: NavItem[] }
+type NavItem = { href: string; label: string; icon: ReactNode; newTab?: boolean }
 
 type Profile = {
   full_name: string | null
@@ -44,16 +44,19 @@ const crmItem = {
   ),
 }
 
-// Раздел «Скрипты»: заголовок и два подпункта, оба в новой вкладке — скрипт держат рядом со звонком.
-// «Хантеров» — подсказчик хантера (адрес /podskazchik прежний), «Эксперта» — скрипт консультации.
-const skriptyIcon = (
-  <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-    <path d="M2.5 3.5a1 1 0 011-1h9a1 1 0 011 1v6a1 1 0 01-1 1H7l-3 2.5v-2.5h-.5a1 1 0 01-1-1v-6z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"/>
-    <path d="M5.5 6h5M5.5 8h3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
-  </svg>
-)
-const skriptyHanteryItem = { href: '/podskazchik', label: t('Хантеров'), newTab: true }
-const skriptyEkspertItem = { href: '/skripty/ekspert', label: t('Эксперта'), newTab: true }
+// Открывается в новой вкладке: скрипт держат рядом со звонком. /skripty сам ведёт к скрипту хантера или эксперта,
+// переключатель между ними — в шапке страницы скрипта.
+const skriptyItem = {
+  href: '/skripty',
+  label: t('Скрипты'),
+  newTab: true,
+  icon: (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+      <path d="M2.5 3.5a1 1 0 011-1h9a1 1 0 011 1v6a1 1 0 01-1 1H7l-3 2.5v-2.5h-.5a1 1 0 01-1-1v-6z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"/>
+      <path d="M5.5 6h5M5.5 8h3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
+    </svg>
+  ),
+}
 
 const predlozheniyaItem = {
   href: '/predlozheniya',
@@ -338,39 +341,14 @@ export default function SidebarNav({ profile, demo = false, ekspert = false }: {
         {(() => {
           const isAdmin = profile?.role === 'admin'
           const crm = canAccessCrm(profile ?? {})
-          const skripty = demo ? [] : [...(crm ? [skriptyHanteryItem] : []), ...(ekspert ? [skriptyEkspertItem] : [])]
-          const skriptyGroup = skripty.length ? [{ href: '#skripty', label: t('Скрипты'), icon: skriptyIcon, sub: skripty }] : []
           const extra = [
             ...(crm ? [crmItem] : []),
-            ...skriptyGroup,
+            ...((crm || ekspert) && !demo ? [skriptyItem] : []),
             ...(crm && !demo ? [predlozheniyaItem] : []),
             ...(isAdmin ? [adminItem] : []),
           ]
           return [...navItems, ...extra] as NavItem[]
-        })().map(({ href, label, icon, newTab, sub }) => {
-          if (sub) return (
-            <div key={href}>
-              <div className="flex items-center gap-3 px-3 py-2 text-sm" style={{ color: 'var(--text2)' }}>
-                {icon}
-                {label}
-              </div>
-              {sub.map(s => (
-                <Link
-                  key={s.href}
-                  href={s.href}
-                  target="_blank"
-                  rel="noopener"
-                  prefetch={false}
-                  className="flex items-center pl-10 pr-3 py-1.5 rounded-lg text-sm transition-colors"
-                  style={{ color: 'var(--text2)' }}
-                  onMouseEnter={e => { e.currentTarget.style.background = 'rgba(255,255,255,0.05)' }}
-                  onMouseLeave={e => { e.currentTarget.style.background = 'transparent' }}
-                >
-                  {s.label}
-                </Link>
-              ))}
-            </div>
-          )
+        })().map(({ href, label, icon, newTab }) => {
           const isActive = pathname === href || (href !== '/dashboard' && pathname.startsWith(href))
           return (
             <Link
