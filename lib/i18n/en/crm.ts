@@ -36,7 +36,7 @@ export const crm: Record<string, string> = {
   'crm|Хантеры': 'SDRs',
   'crm|Каналы': 'Channels',
   'crm|Воронки CRM': 'CRM pipelines',
-  'crm|Маркетинг': 'Marketing',
+  'crm|Маркетинг РНП': 'Marketing KPIs',
   'crm|Ученики': 'Students',
   'Пересчитать сейчас': 'Recalculate now',
   'данные на {time} · обновить': 'data as of {time} · refresh',
@@ -154,8 +154,8 @@ export const crm: Record<string, string> = {
   'crm|расход': 'spend',
   'crm|клиент': 'customer',
   'crm|выручка': 'revenue',
-  'crm|Здесь CPL и клиент считаются на весь поток заявок — те же цифры, что в разделе «Маркетинг».':
-    'Here CPL and customer cost are calculated over all leads — the same numbers as in the Marketing tab.',
+  'crm|Здесь CPL и клиент считаются на весь поток заявок — те же цифры, что в разделе «Маркетинг РНП».':
+    'Here CPL and customer cost are calculated over all leads — the same numbers as in the Marketing KPIs tab.',
   'Группы каналов': 'Channel groups',
   'объединённые источники — ими и управляют бюджетом': 'merged sources — the level budgets are managed at',
   'Итого по группам': 'Total for groups',
@@ -1158,8 +1158,8 @@ export const crm: Record<string, string> = {
     ' In {mon}, {n} {bookings} are people first called last month.',
   ' В {mon} так хантеры продолжили работу с {n} {leads} прошлого месяца.':
     ' In {mon}, hunters carried on this way with {n} {leads} from last month.',
-  ' Весь отдел — сумма по хантерам: {n} {leads}, а заявок в разделе «Маркетинг» — {dept}. Заявку, которую передали от одного хантера другому, считают у обоих.':
-    ' The whole team is the sum over hunters: {n} {leads}, while the “Marketing” section shows {dept} leads. A lead handed from one hunter to another counts for both.',
+  ' Весь отдел — сумма по хантерам: {n} {leads}, а заявок в разделе «Маркетинг РНП» — {dept}. Заявку, которую передали от одного хантера другому, считают у обоих.':
+    ' The whole team is the sum over hunters: {n} {leads}, while the “Marketing KPIs” tab shows {dept} leads. A lead handed from one hunter to another counts for both.',
   ' Заявкам 14–30-дневной давности звонили {n} {people}, ': ' {n} {people} with leads 14–30 days old were called, ',
   ' Месяц идёт: цифры по {date}.': ' The month is in progress: figures as of {date}.',
   ' Оставит новую заявку — снова станет новым лидом.': ' If they submit a new inquiry, they become a new lead again.',

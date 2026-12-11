@@ -244,7 +244,7 @@ export function ChannelsTable({ sources, groups, overall }: {
         {totals.cac > 0 && <Stat label={tc('crm', 'клиент')} value={usd(totals.cac)} />}
         {totals.revenue > 0 && <Stat label={tc('crm', 'выручка')} value={n(totals.revenue / 1000) + tc('crm', 'к') + ' ₸'} />}
         <span className="text-[11px] w-full" style={{ color: 'var(--text2)', opacity: 0.8 }}>
-          {tc('crm', 'Здесь CPL и клиент считаются на весь поток заявок — те же цифры, что в разделе «Маркетинг».')}
+          {tc('crm', 'Здесь CPL и клиент считаются на весь поток заявок — те же цифры, что в разделе «Маркетинг РНП».')}
         </span>
       </div>
     </div>
