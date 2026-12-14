@@ -3,6 +3,7 @@ import { readSheetRows } from './read-sheet'
 import { loadPipelineDefinitions, buildPipelineStats } from './pipelines'
 import { buildMarketingStats, buildHunterStats, buildDropAfterRequestMap, requestLeadIds, requestStageFilter } from './marketing'
 import { loadRequestVerdicts } from './request-check'
+import { findDeletedLeads } from './deleted-leads'
 import { readSpendSheet, readRateMap } from './spend'
 import { readAdAutofillStatus } from './ad-autofill'
 import { getMergedGroups, getMonthPlans, getHunters } from './settings'
@@ -60,7 +61,7 @@ export async function computeDashboardData(monthKey: string): Promise<DashData> 
   // Fetch all data in parallel (including auto exchange rate)
   // Прошлые месяцы живут снапшотами: 3-го числа их фиксирует /api/cron/freeze,
   // 4-го скрипт Битрикса уносит строки в архив. Здесь — только рабочие листы
-  const [pipelineDefs, leadsRows, dealsRows, spendSheet, rateMap, groups, autoRate, monthPlans, hunterList, adAutofill] = await Promise.all([
+  const [pipelineDefs, allLeadsRows, dealsRows, spendSheet, rateMap, groups, autoRate, monthPlans, hunterList, adAutofill] = await Promise.all([
     loadPipelineDefinitions(),
     readSheetRows('Лиды'),
     readSheetRows('Сделки'),
@@ -85,7 +86,12 @@ export async function computeDashboardData(monthKey: string): Promise<DashData> 
 
   // Какие входы в «Новую заявку» — настоящие заявки: проверка по истории стадий Битрикса.
   // Правило одно для «Воронок», «Маркетинга» и «Хантеров»
-  const verdicts = await loadRequestVerdicts(monthKey, requestLeadIds(leadsRows, days))
+  // Удалённые в Битриксе лиды (пробные, ошибочные) остаются в журнале — их не считает ни один раздел
+  const [verdicts, deletedLeads] = await Promise.all([
+    loadRequestVerdicts(monthKey, requestLeadIds(allLeadsRows, days)),
+    findDeletedLeads(allLeadsRows, days),
+  ])
+  const leadsRows = deletedLeads.size ? allLeadsRows.filter(r => !deletedLeads.has(r.id)) : allLeadsRows
   const dropped = buildDropAfterRequestMap(leadsRows)
 
   const pipelines = [
