@@ -413,13 +413,18 @@ export async function runAdAutofill(
   }
 
   // Какие источники ведёт автозаполнение — по пометкам листа и новым строкам: по ним раздел
-  // подписывает клетки «заполнено само» и перезапускает день, когда стёрли ручную правку
+  // подписывает клетки «заполнено само». Обнулённые строки (группа до 14.12.2026, остановленное
+  // объявление) не в счёт, иначе группа выглядела бы заполняемой сама
   const auto = { Google: new Set<string>(), Meta: new Set<string>() }
-  sheet.slice(1).forEach(r => {
+  const valuesNow = new Map(changes.filter(c => c.row).map(c => [c.row!, c.after]))
+  sheet.slice(1).forEach((r, i) => {
     const source = String(r[1] ?? '').trim()
     const platform = markPlatform(r[6], source)
-    if (platform && parseDateKey(r[0]) >= AUTOFILL_START) auto[platform].add(source)
+    if (!platform || parseDateKey(r[0]) < AUTOFILL_START) return
+    const v = valuesNow.get(i + 2) ?? cellValues(i + 2)
+    if (SPEND_FIELDS.some(f => v[f] !== 0)) auto[platform].add(source)
   })
+  for (const p of platforms) for (const s of p.fixed) auto[p.platform].add(s)
   for (const a of appends) auto[platformOf.get(`${parseDateKey(a[0] as number)}|${a[1]}`)!].add(String(a[1]))
   result.sources = { google: [...auto.Google].sort(), meta: [...auto.Meta].sort() }
 
