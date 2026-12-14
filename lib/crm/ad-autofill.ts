@@ -18,10 +18,12 @@ import type { AdAutofillStatus } from './types'
  *
  * Расход пишется на источник — ту ссылку, с которой приходят заявки, а не на группу: группа в
  * разделе — сумма своих источников, и новая воронка или группа не требует правки кода.
- * Google пока одной строкой «Googl»: в его выгрузке нет посадочных страниц.
+ * Google — по листу «Посадочные по дням» (скрипт кабинета с v4.3): расход посадочной страницы идёт
+ * на её ссылку, остаток дня из «Кампаний по дням» (кампании без посадочной) — на «Googl». Пока
+ * листа нет, весь Google одной строкой «Googl».
  */
 
-const GOOGLE_ADS_EXPORT = { id: '1QvVBPFeQCoDkRvNIQZq6p70NkPMSgZ9SONJKN1a6y4Q', sheet: 'Кампании по дням' }
+const GOOGLE_ADS_EXPORT = { id: '1QvVBPFeQCoDkRvNIQZq6p70NkPMSgZ9SONJKN1a6y4Q', sheet: 'Кампании по дням', landing: 'Посадочные по дням' }
 const META_EXPORT = { id: '1NJvaokxr7dAz_UEpyI4tz4E2wflzQRThs6rzKgPOjfw', sheet: 'Объявления по дням' }
 
 // Раньше расходы вносили руками, прошлые месяцы закрыты снимками
@@ -42,7 +44,8 @@ const NOT_SITE_HOSTS = /(^|\.)(fb\.me|m\.me|wa\.me|whatsapp\.com|facebook\.com|i
  * без «/» в конце (кроме корня сайта). Ссылка не на сайт — пустая строка.
  */
 export function normalizeAdLink(raw: unknown): string {
-  const s = String(raw ?? '').trim()
+  // {ignore}, {lpurl} и т. п. — подстановки Google Ads в ссылке объявления, в адрес страницы не входят
+  const s = String(raw ?? '').replace(/\{[^}]*\}/g, '').trim()
   if (!s) return ''
   let u: URL
   try { u = new URL(/^https?:\/\//i.test(s) ? s : `https://${s}`) } catch { return '' }
@@ -132,12 +135,16 @@ function add(totals: Map<string, Values>, key: string, v: Values) {
   totals.set(key, t)
 }
 
-function parseGoogle(rows: Cell[][], from: string, to: string): Parsed {
+/**
+ * Итог дня берётся из «Кампаний по дням». Если есть лист посадочных — расход каждой страницы
+ * уходит на её ссылку, остаток дня (кампании без посадочной) — на «Googl». Посадочные больше
+ * итога дня (лист остался от прошлого прогона) ужимаются до итога: сумма Google не меняется.
+ */
+function parseGoogle(rows: Cell[][], from: string, to: string, landing: Cell[][] | null = null): Parsed {
   const col = columns(rows[0] ?? [], {
     date: 'Дата', impressions: 'Показы', clicks: 'Клики', spent: 'Расход, USD', conv: 'Конверсии',
   }, 'Выгрузка Google Ads')
-  const totals = new Map<string, Values>()
-  const conv = new Map<string, number>()
+  const day = new Map<string, Values>()        // итог дня, лиды — дробная сумма конверсий
   let first = '', last = ''
   for (const r of rows.slice(1)) {
     const date = parseDateKey(r[col.date])
@@ -145,16 +152,44 @@ function parseGoogle(rows: Cell[][], from: string, to: string): Parsed {
     if (!first || date < first) first = date
     if (date > last) last = date
     if (date < from || date > to) continue
-    const key = `${date}|${GOOGLE_SOURCE}`
-    const v = totals.get(key) ?? zero()
-    v.spent += num(r[col.spent])
-    v.impressions += num(r[col.impressions])
-    v.clicks += num(r[col.clicks])
-    totals.set(key, v)
-    conv.set(key, (conv.get(key) ?? 0) + num(r[col.conv]))
+    add(day, date, { spent: num(r[col.spent]), impressions: num(r[col.impressions]), clicks: num(r[col.clicks]), fbLeads: num(r[col.conv]) })
   }
-  // Конверсии Google дробные (модель атрибуции) — лиды дня округляются по сумме дня
-  for (const [key, c] of conv) totals.get(key)!.fbLeads = Math.round(c)
+
+  const pages = new Map<string, Values>()      // `${дата}|${ссылка}`
+  if (landing?.length) {
+    const lc = columns(landing[0] ?? [], {
+      date: 'Дата', url: 'Посадочная страница', impressions: 'Показы', clicks: 'Клики', spent: 'Расход, USD', conv: 'Конверсии',
+    }, 'Посадочные Google Ads')
+    for (const r of landing.slice(1)) {
+      const date = parseDateKey(r[lc.date])
+      const link = normalizeAdLink(r[lc.url])
+      if (!date || !link || !day.has(date)) continue
+      add(pages, `${date}|${link}`, { spent: num(r[lc.spent]), impressions: num(r[lc.impressions]), clicks: num(r[lc.clicks]), fbLeads: num(r[lc.conv]) })
+    }
+  }
+
+  const totals = new Map<string, Values>()
+  for (const [date, total] of day) {
+    const keys = [...pages.keys()].filter(k => k.startsWith(date + '|'))
+    const linked = zero()
+    for (const k of keys) for (const f of SPEND_FIELDS) linked[f] += pages.get(k)![f]
+    const rest = zero()
+    for (const f of SPEND_FIELDS) {
+      const scale = linked[f] > total[f] ? total[f] / linked[f] : 1
+      for (const k of keys) pages.get(k)![f] *= scale
+      rest[f] = Math.max(0, total[f] - linked[f] * scale)
+    }
+    const parts = [...keys.map(k => pages.get(k)!), rest]
+    for (const k of keys) totals.set(k, pages.get(k)!)
+    totals.set(`${date}|${GOOGLE_SOURCE}`, rest)
+    // Конверсии Google дробные (модель атрибуции): лиды дня — round(сумма дня), по источникам
+    // раздаются наибольшими остатками, чтобы сумма источников не разошлась с днём
+    const whole = parts.map(v => Math.floor(v.fbLeads))
+    let left = Math.round(total.fbLeads) - whole.reduce((a, b) => a + b, 0)
+    const order = parts.map((v, i) => i).sort((a, b) => (parts[b].fbLeads - whole[b]) - (parts[a].fbLeads - whole[a]))
+    for (const i of order) { if (left <= 0) break; whole[i]++; left-- }
+    parts.forEach((v, i) => { v.fbLeads = whole[i] })
+  }
   return { totals, covered: first ? daysBetween(first < from ? from : first, last > to ? to : last) : [] }
 }
 
@@ -272,8 +307,14 @@ export async function runAdAutofill(
   }
   if (from > to) return result
 
-  const [googleRows, metaRows, sheet, rateRows] = await Promise.all([
+  const [googleRows, googleLanding, metaRows, sheet, rateRows] = await Promise.all([
     sheetValuesFrom(GOOGLE_ADS_EXPORT.id, GOOGLE_ADS_EXPORT.sheet, 'A1:Z').catch(e => { errors.push(`Google Ads: ${e?.message ?? e}`); return null }),
+    // Листа нет, пока в кабинете скрипт старше v4.3: тогда весь Google на «Googl», это не ошибка
+    sheetValuesFrom(GOOGLE_ADS_EXPORT.id, GOOGLE_ADS_EXPORT.landing, 'A1:Z').catch(e => {
+      const msg = String(e?.message ?? e)
+      if (!/Unable to parse range/i.test(msg)) errors.push(`Google Ads, посадочные: ${msg}`)
+      return null
+    }),
     sheetValuesFrom(META_EXPORT.id, META_EXPORT.sheet, 'A1:Z').catch(e => { errors.push(`Meta: ${e?.message ?? e}`); return null }),
     sheetValues(SPEND_SHEET, 'A1:G'),
     sheetValues(SPEND_SHEET, 'H2:I'),
@@ -282,7 +323,8 @@ export async function runAdAutofill(
   // Площадка пишется только за дни, что есть в её выгрузке: упавшая выгрузка не превратит расходы в нули
   const parsed: { parsed: Parsed; platform: AutoPlatform; fixed: string[] }[] = []
   const platforms = [
-    { key: 'google' as const, platform: 'Google' as const, rows: googleRows, parse: parseGoogle, fixed: [GOOGLE_SOURCE] },
+    { key: 'google' as const, platform: 'Google' as const, rows: googleRows,
+      parse: (rows: Cell[][], f: string, t: string) => parseGoogle(rows, f, t, googleLanding), fixed: [GOOGLE_SOURCE] },
     { key: 'meta' as const, platform: 'Meta' as const, rows: metaRows, parse: parseMeta, fixed: [] as string[] },
   ]
   for (const pl of platforms) {
@@ -319,6 +361,12 @@ export async function runAdAutofill(
     }
     for (const [key, v] of p.totals) {
       if (!covered.has(key.split('|')[0])) continue
+      // Одна ссылка в рекламе Google и Meta — строка одна, цифры складываются, пометка первой площадки
+      const prev = target.get(key)
+      if (prev && platformOf.get(key) !== platform) {
+        target.set(key, rounded({ spent: prev.spent + v.spent, impressions: prev.impressions + v.impressions, clicks: prev.clicks + v.clicks, fbLeads: prev.fbLeads + v.fbLeads }))
+        continue
+      }
       target.set(key, rounded(v))
       platformOf.set(key, platform)
     }
