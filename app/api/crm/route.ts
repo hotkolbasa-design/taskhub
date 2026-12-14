@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { t } from '@/lib/i18n'
 import { revalidateTag } from 'next/cache'
 import { computeDashboardData, getCachedDashboard, getAvailableMonths, crmCacheTag } from '@/lib/crm/compute'
-import { readSnapshot, writeSnapshot, deleteSnapshot } from '@/lib/crm/snapshots'
-import { regroupWeeks } from '@/lib/crm/weeks'
+import { readSnapshot, readSnapshots, writeSnapshot, deleteSnapshot } from '@/lib/crm/snapshots'
+import { stitchWeeks, neighbourMonths, fullLeadWeeks } from '@/lib/crm/weeks'
 import { saveSpendValue, saveRateValue } from '@/lib/crm/spend'
 import { runAdAutofill, AUTOFILL_START } from '@/lib/crm/ad-autofill'
 import { getExcludedSources, saveExcludedSources, saveMergedGroups, saveMonthPlan } from '@/lib/crm/settings'
@@ -23,6 +23,22 @@ import { canAccessCrm } from '@/lib/utils/crm-access'
 import { isDemo } from '@/lib/demo/mode'
 import { isDemoReadOnly } from '@/lib/demo/read-only'
 import { demoReadOnlyResponse } from '@/lib/demo/read-only-server'
+
+type Snap = Record<string, unknown>
+
+/**
+ * Данные соседнего месяца для крайней недели: его снимок, а без снимка — живой расчёт, если
+ * дни этого месяца есть в крайних неделях и месяц уже начался (будущие дни — нули и без расчёта).
+ */
+async function neighbourData(monthKey: string, base: Snap, snap: Snap | null | undefined): Promise<Snap | null> {
+  if (snap) return snap
+  const days = Array.isArray(base.daysIso) ? base.daysIso as string[] : []
+  const own = new Set(days)
+  const needed = fullLeadWeeks(days).flat().some(d => !own.has(d) && d.startsWith(monthKey))
+  const today = new Date(Date.now() + 5 * 3600 * 1000).toISOString().slice(0, 10)  // Алматы, UTC+5
+  if (!needed || `${monthKey}-01` > today) return null
+  return getCachedDashboard(monthKey).then(d => d as unknown as Snap).catch(() => null)
+}
 
 // proxy.ts не проверяет /api/*, поэтому права проверяются здесь: до 24.10.2026 цифры CRM,
 // отчёт по хантерам и правка планов были доступны без входа любому, кто знает адрес
@@ -69,14 +85,17 @@ export async function GET(req: NextRequest) {
       const month = searchParams.get('month')
       if (!month) return NextResponse.json({ error: 'month required' }, { status: 400 })
 
-      const snapshot = await readSnapshot(month)
+      // Крайние недели идут целиком: их чужие дни — из снимка соседнего месяца или его живого расчёта
+      const { prev, next } = neighbourMonths(month)
+      const snaps = await readSnapshots([month, prev, next])
+      const snapshot = snaps[month]
       // fresh=1 — кнопка «Обновить»: считаем мимо кэша и обновляем его для остальных
       const fresh = searchParams.get('fresh') === '1'
       if (fresh) revalidateTag(crmCacheTag(month), 'max')
 
-      const data = snapshot
-        ? { ...dropRetiredMilestones(regroupWeeks(snapshot)), frozen: true }
-        : { ...(await getCachedDashboard(month)), frozen: false }
+      const base: Snap = snapshot ?? await getCachedDashboard(month) as unknown as Snap
+      const neighbours = await Promise.all([prev, next].map(k => neighbourData(k, base, snaps[k])))
+      const data = { ...dropRetiredMilestones(stitchWeeks(base, neighbours)), frozen: !!snapshot }
 
       const excludedSources = await getExcludedSources()
       return NextResponse.json({ ...data, excludedSources })

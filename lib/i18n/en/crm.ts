@@ -105,6 +105,9 @@ export const crm: Record<string, string> = {
   'Расход {money} не привязан к источникам заявок': '{money} of ad spend is not linked to any lead source',
   'и ещё {n}': 'and {n} more',
   'По этим ссылкам в месяце ещё не было заявок. В общей карточке деньги учтены, карточка источника появится с первой заявкой.': 'These links have no leads this month yet. The money is counted in the overall card; a source card appears with the first lead.',
+  'вкл. {n} {days} {month}': 'incl. {n} {days} of {month}',
+  'Неделя целиком, с днями соседнего месяца: {dates}. Итог, план и прогноз месяца считают только его дни':
+    'Full week, with days of the neighbouring month: {dates}. The month total, plan and forecast count only its own days',
   'Сумма источников группы · поправить цифру можно в карточке источника': 'Sum of the group’s sources · edit a figure in the source card',
   'Курс Нацбанка за {days} не получен': 'National Bank rate for {days} was not received',
   'в расчётах пока рыночный курс, завтра утром автозаполнение попробует ещё раз.': 'the market rate is used for now; autofill will try again tomorrow morning.',

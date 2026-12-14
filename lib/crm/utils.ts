@@ -72,6 +72,21 @@ export function getLeadWeekGroups(days: string[]): string[][] {
   return getWeekGroups(days, 6)
 }
 
+/**
+ * Недели дашборда идут целиком, с днями соседних месяцев (lib/crm/weeks.ts). План, прогноз и
+ * «Обзор» считают только дни самого месяца — здесь они и остаются
+ */
+export function ownWeekDays(weekDays: string[][], daysIso: string[]): string[][] {
+  const own = new Set(daysIso)
+  return weekDays.map(w => w.filter(d => own.has(d))).filter(w => w.length > 0)
+}
+
+/** Недельные суммы по дням самого месяца; weekDays — уже из ownWeekDays */
+export function ownWeekSums(dayValues: number[], weekDays: string[][], daysIso: string[]): number[] {
+  const at = new Map(daysIso.map((d, i) => [d, i]))
+  return weekDays.map(w => w.reduce((s, d) => s + (Number(dayValues[at.get(d) ?? -1]) || 0), 0))
+}
+
 // "2026-07-01" → "01.07"
 export function formatDay(dateKey: string): string {
   const [y, m, d] = dateKey.split('-')

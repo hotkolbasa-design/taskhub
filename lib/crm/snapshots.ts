@@ -30,20 +30,29 @@ export async function hasSnapshot(monthKey: string): Promise<boolean> {
 }
 
 export async function readSnapshot(monthKey: string): Promise<Record<string, unknown> | null> {
+  return (await readSnapshots([monthKey]))[monthKey] ?? null
+}
+
+/** Несколько снимков одним чтением листа: месяц и его соседи для крайних недель. */
+export async function readSnapshots(monthKeys: string[]): Promise<Record<string, Record<string, unknown> | null>> {
+  const out: Record<string, Record<string, unknown> | null> = Object.fromEntries(monthKeys.map(k => [k, null]))
   let values: (string | number | boolean)[][] = []
   // Read from row 1 so we don't miss data written to the first row
-  try { values = await sheetValues(SHEET, 'A1:Z') } catch { return null }
+  try { values = await sheetValues(SHEET, 'A1:Z') } catch { return out }
+  const wanted = new Set(monthKeys)
   for (const row of values) {
-    if (rowMonth(row[0]) !== monthKey) continue
+    const key = rowMonth(row[0])
+    if (!wanted.has(key)) continue
+    wanted.delete(key)  // первая строка месяца, как и раньше
     // Columns D (index 3) onward hold JSON chunks
     const chunks = row
       .slice(3)
       .filter((c): c is string => typeof c === 'string' && c.length > 0)
     const json = chunks.join('')
-    if (!json) return null
-    try { return JSON.parse(json) } catch { return null }
+    if (!json) continue
+    try { out[key] = JSON.parse(json) } catch { /* битый снимок — как нет снимка */ }
   }
-  return null
+  return out
 }
 
 export async function writeSnapshot(monthKey: string, data: unknown): Promise<void> {

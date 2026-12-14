@@ -1,4 +1,5 @@
 import type { MonthPlan, PlanMetricKey, PlanMetrics, WeekPlanRow, CapacityRow, DashData, MetricStatus } from './types'
+import { ownWeekDays, ownWeekSums, formatWeek } from './utils'
 
 /**
  * `everyDay` — метрика живёт по календарю, а не по графику отдела.
@@ -177,18 +178,25 @@ export function throughput(plan: MonthPlan): number {
   return (c.lead2app / 100) * (c.app2held / 100) * (c.held2pre / 100) * (c.pre2paid / 100) * 100
 }
 
+/** Недели плана — только дни самого месяца: крайние недели дашборда захватывают соседние месяцы */
+export function planWeeks(data: DashData): string[][] {
+  return ownWeekDays(data.weekDays, data.daysIso)
+}
+
 // Факт недели берётся из уже посчитанного дашборда — вводить руками ничего не нужно
 function weekFacts(data: DashData): PlanMetrics[] {
+  const weeks = planWeeks(data)
+  const sums = (v?: { dayValues: number[] }) => v ? ownWeekSums(v.dayValues, weeks, data.daysIso) : []
   const ms = data.marketing.overall.milestones
-  const byName = (name: string) => ms.find(m => m.name === name)?.weekValues ?? []
-  const leads = ms[0]?.weekValues ?? []
+  const byName = (name: string) => sums(ms.find(m => m.name === name))
+  const leads = sums(ms[0])
   const app = byName('Собеседование назначено')
   const held = byName('Собеседование проведено')
   const pre = byName('Предоплата получена')
   const paid = byName('Полная оплата есть')
-  const revenue = data.marketing.overall.revenue?.weekValues ?? []
-  const budget = data.marketing.overall.spend?.spent.weekValues ?? []
-  return data.weekDays.map((_, i) => ({
+  const revenue = sums(data.marketing.overall.revenue)
+  const budget = sums(data.marketing.overall.spend?.spent)
+  return weeks.map((_, i) => ({
     leads: leads[i] ?? 0,
     app: app[i] ?? 0,
     held: held[i] ?? 0,
@@ -297,7 +305,7 @@ function weekWeight(weights: Record<string, number>, days: string[]): number {
 export function buildWeekPlan(data: DashData, plan: MonthPlan, todayIso: string): WeekPlanRow[] {
   const metrics = planMetrics(plan)
   const facts = weekFacts(data)
-  const weeks = data.weekDays
+  const weeks = planWeeks(data)
   const totalDays = weeks.reduce((s, w) => s + w.length, 0) || 1
 
   const closed = weeks.map(w => (w[w.length - 1] ?? '') < todayIso || data.frozen === true)
@@ -305,7 +313,7 @@ export function buildWeekPlan(data: DashData, plan: MonthPlan, todayIso: string)
 
   const rows: WeekPlanRow[] = weeks.map((days, i) => ({
     key: weekKey(days),
-    label: data.weeks[i] ?? '',
+    label: formatWeek(days),
     days: days.length,
     elapsed: days.filter(d => d <= todayIso).length,
     elapsedWork: days.filter(d => d <= todayIso && isWorkday(d)).length,

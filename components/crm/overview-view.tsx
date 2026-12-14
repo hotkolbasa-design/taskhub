@@ -1,6 +1,6 @@
 'use client'
 
-import { getLeadWeekGroups } from '@/lib/crm/utils'
+import { getLeadWeekGroups, ownWeekDays, ownWeekSums, formatWeek } from '@/lib/crm/utils'
 import { planMetrics } from '@/lib/crm/plan'
 import type { DashData } from '@/lib/crm/types'
 import { t, tc, INTL_LOCALE } from '@/lib/i18n'
@@ -110,29 +110,31 @@ function PlanSection({ data, onGoPlan }: { data: DashData; onGoPlan: () => void 
   const statusColor = future ? 'var(--text2)' : { ahead: 'var(--green)', on: 'var(--accent)', behind: 'var(--red)' }[status]
   const statusBg = future ? 'var(--surface2)' : { ahead: 'rgba(45,212,160,0.12)', on: 'rgba(124,92,246,0.12)', behind: 'rgba(247,92,110,0.12)' }[status]
 
-  const weekGroups = data.weekDays ?? getLeadWeekGroups(daysIso)
-  const weekLabels = data.weeks
+  // «Обзор» говорит о самом месяце: у крайних недель — только его дни
+  const weekGroups = ownWeekDays(data.weekDays ?? getLeadWeekGroups(daysIso), daysIso)
+  const weekLabels = weekGroups.map(formatWeek)
+  const leadWeeks = ownWeekSums(leads.dayValues, weekGroups, daysIso)
 
   let currentWeekIdx = weekGroups.findIndex(wk => wk[0] <= TODAY && wk[wk.length - 1] >= TODAY)
   if (currentWeekIdx === -1) currentWeekIdx = TODAY < daysIso[0] ? 0 : weekGroups.length - 1
 
-  const factValues = leads.weekValues.slice(0, currentWeekIdx + 1)
+  const factValues = leadWeeks.slice(0, currentWeekIdx + 1)
   const forecastValues: number[] = [
-    leads.weekValues[currentWeekIdx] ?? 0,
+    leadWeeks[currentWeekIdx] ?? 0,
     ...weekGroups.slice(currentWeekIdx + 1).map(wk => Math.round(pace * wk.length)),
   ]
   const planPerWeek = plan / weekGroups.length
 
   let trendText = '', trendGood = true
   if (currentWeekIdx >= 2) {
-    const [w1, w2, w3] = [leads.weekValues[currentWeekIdx - 2], leads.weekValues[currentWeekIdx - 1], leads.weekValues[currentWeekIdx]]
+    const [w1, w2, w3] = [leadWeeks[currentWeekIdx - 2], leadWeeks[currentWeekIdx - 1], leadWeeks[currentWeekIdx]]
     if (w1 > 0 && w2 > 0) {
       const g1 = Math.round((w2 - w1) / w1 * 100), g2 = Math.round((w3 - w2) / w2 * 100)
       trendText = t('{a}%, затем {b}%', { a: `${g1 >= 0 ? '+' : ''}${g1}`, b: `${g2 >= 0 ? '+' : ''}${g2}` })
       trendGood = g2 >= 0
     }
-  } else if (currentWeekIdx >= 1 && leads.weekValues[currentWeekIdx - 1] > 0) {
-    const g = Math.round((leads.weekValues[currentWeekIdx] - leads.weekValues[currentWeekIdx - 1]) / leads.weekValues[currentWeekIdx - 1] * 100)
+  } else if (currentWeekIdx >= 1 && leadWeeks[currentWeekIdx - 1] > 0) {
+    const g = Math.round((leadWeeks[currentWeekIdx] - leadWeeks[currentWeekIdx - 1]) / leadWeeks[currentWeekIdx - 1] * 100)
     trendText = t('{g}% к прошлой неделе', { g: `${g >= 0 ? '+' : ''}${g}` })
     trendGood = g >= 0
   }
@@ -249,6 +251,7 @@ function PlanSection({ data, onGoPlan }: { data: DashData; onGoPlan: () => void 
 
 function SpendSection({ data, onGoMarketing }: { data: DashData; onGoMarketing: () => void }) {
   const spend = data.marketing.overall.spend
+  const ownWeeks = ownWeekDays(data.weekDays ?? getLeadWeekGroups(data.daysIso), data.daysIso)
   const hasSpend = (spend?.budgetKzt?.total ?? 0) > 0
   const [, month] = data.monthKey.split('-')
   const monthNames = ['январь','февраль','март','апрель','май','июнь','июль','август','сентябрь','октябрь','ноябрь','декабрь']
@@ -293,7 +296,9 @@ function SpendSection({ data, onGoMarketing }: { data: DashData; onGoMarketing: 
                 <div className="text-xs" style={{ color: 'var(--text2)' }}>{t('итого за месяц')}</div>
               </div>
             </div>
-            <SpendBarChart weekLabels={data.weeks} spendValues={spend?.budgetKzt?.weekValues ?? []} leadValues={data.marketing.overall.milestones[0].weekValues} />
+            <SpendBarChart weekLabels={ownWeeks.map(formatWeek)}
+              spendValues={spend?.budgetKzt ? ownWeekSums(spend.budgetKzt.dayValues, ownWeeks, data.daysIso) : []}
+              leadValues={ownWeekSums(data.marketing.overall.milestones[0].dayValues, ownWeeks, data.daysIso)} />
           </div>
         )}
       </div>

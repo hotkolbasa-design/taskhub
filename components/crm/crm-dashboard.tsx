@@ -70,6 +70,7 @@ const CRM_STYLES = `
 .crm-spend-head{padding:10px 6px 6px;font-size:11px;font-weight:600;color:var(--accent);text-transform:uppercase;letter-spacing:0.03em;border-top:2px solid var(--border);text-align:left;vertical-align:middle}
 .crm-spend-filler{border-top:2px solid var(--border);border-bottom:none;text-align:left;padding:8px 10px 4px;vertical-align:middle}
 .crm-week-sub{display:block;font-size:9px;color:var(--text2);font-weight:400;margin-top:2px;text-transform:uppercase;letter-spacing:0.02em}
+.crm-week-ext{text-decoration:underline dotted;text-underline-offset:2px;cursor:help}
 .crm-input{width:100%;font-size:12px;padding:4px;border:1px dashed var(--border);border-radius:6px;background:var(--surface2);text-align:center;color:var(--text);outline:none;-moz-appearance:textfield}
 .crm-input:focus{border-color:var(--accent);background:var(--surface)}
 .crm-input::-webkit-outer-spin-button,.crm-input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
@@ -234,6 +235,21 @@ function weekdayShort(iso: string | undefined): string {
   return t(WEEKDAYS[(new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7])
 }
 
+const MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря']
+
+// Крайняя неделя идёт целиком и захватывает дни соседнего месяца: подпись говорит, сколько их
+function weekExtra(week: string[], daysIso: string[]): { note: string; tip: string } | null {
+  const own = new Set(daysIso)
+  const foreign = week.filter(d => !own.has(d))
+  if (!foreign.length) return null
+  const n = foreign.length
+  const dates = foreign.map(d => `${d.slice(8, 10)}.${d.slice(5, 7)}`).join(', ')
+  return {
+    note: t('вкл. {n} {days} {month}', { n, days: plural(n, 'день', 'дня', 'дней'), month: t(MONTHS_GEN[Number(foreign[0].slice(5, 7)) - 1]) }),
+    tip: t('Неделя целиком, с днями соседнего месяца: {dates}. Итог, план и прогноз месяца считают только его дни', { dates }),
+  }
+}
+
 function HeadRow({ data }: { data: DashData }) {
   return (
     <tr>
@@ -244,12 +260,17 @@ function HeadRow({ data }: { data: DashData }) {
           <span className="crm-week-sub">{weekdayShort(data.daysIso?.[i])}</span>
         </th>
       ))}
-      {data.weeks.map(w => (
-        <th key={w} className="crm-cell crm-head crm-col-week" title={t('Неделя — с субботы по пятницу: заявки выходных разбирают в понедельник, поэтому они в одной неделе с ним')}>
-          <span>{w}</span>
-          <span className="crm-week-sub">{tc('crm', 'неделя')}</span>
-        </th>
-      ))}
+      {data.weeks.map((w, i) => {
+        const extra = weekExtra(data.weekDays?.[i] ?? [], data.daysIso)
+        return (
+          <th key={w} className="crm-cell crm-head crm-col-week" title={extra?.tip ?? t('Неделя — с субботы по пятницу: заявки выходных разбирают в понедельник, поэтому они в одной неделе с ним')}>
+            <span>{w}</span>
+            {extra
+              ? <span className="crm-week-sub crm-week-ext">{extra.note}</span>
+              : <span className="crm-week-sub">{tc('crm', 'неделя')}</span>}
+          </th>
+        )
+      })}
       <th className="crm-cell crm-head crm-col-total">{tc('crm', 'Итог')}</th>
     </tr>
   )

@@ -3,8 +3,9 @@
 import { useState, useMemo, useCallback } from 'react'
 import {
   PLAN_METRICS, planMetrics, throughput, buildWeekPlan, buildCapacity, neededHunters, neededSlots, planGap,
-  applyMetricEdit, convDrift, monthFact, planToDate, metricStatus, forecastMonth, DEFAULT_PLAN,
+  applyMetricEdit, convDrift, monthFact, planToDate, metricStatus, forecastMonth, DEFAULT_PLAN, planWeeks,
 } from '@/lib/crm/plan'
+import { ownWeekSums } from '@/lib/crm/utils'
 import type { DashData, MonthPlan, PlanMetricKey, PlanMetrics, MetricStatus, HunterStat, WeekPlanRow } from '@/lib/crm/types'
 import { t, tc, plural, INTL_LOCALE, LOCALE } from '@/lib/i18n'
 
@@ -670,7 +671,9 @@ export function PlanView({ data, onSavePlan }: { data: DashData; onSavePlan: (pl
       {/* ── 03 · Хантеры ───────────────────────────────────────────────────── */}
       {data.hunters?.length > 0 && (
         <HuntersSection
-          hunters={data.hunters}
+          hunters={data.hunters.map(h => ({
+            ...h, appointed: { ...h.appointed, weekValues: ownWeekSums(h.appointed.dayValues, planWeeks(data), data.daysIso) },
+          }))}
           weeks={rows}
           monthPlan={metrics}
           due={due}
