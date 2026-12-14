@@ -1,6 +1,6 @@
 'use client'
 
-import { getWeekGroups } from '@/lib/crm/utils'
+import { getLeadWeekGroups } from '@/lib/crm/utils'
 import { planMetrics } from '@/lib/crm/plan'
 import type { DashData } from '@/lib/crm/types'
 import { t, tc, INTL_LOCALE } from '@/lib/i18n'
@@ -110,7 +110,7 @@ function PlanSection({ data, onGoPlan }: { data: DashData; onGoPlan: () => void 
   const statusColor = future ? 'var(--text2)' : { ahead: 'var(--green)', on: 'var(--accent)', behind: 'var(--red)' }[status]
   const statusBg = future ? 'var(--surface2)' : { ahead: 'rgba(45,212,160,0.12)', on: 'rgba(124,92,246,0.12)', behind: 'rgba(247,92,110,0.12)' }[status]
 
-  const weekGroups = getWeekGroups(daysIso)
+  const weekGroups = data.weekDays ?? getLeadWeekGroups(daysIso)
   const weekLabels = data.weeks
 
   let currentWeekIdx = weekGroups.findIndex(wk => wk[0] <= TODAY && wk[wk.length - 1] >= TODAY)

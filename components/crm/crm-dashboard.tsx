@@ -244,7 +244,7 @@ function HeadRow({ data }: { data: DashData }) {
         </th>
       ))}
       {data.weeks.map(w => (
-        <th key={w} className="crm-cell crm-head crm-col-week">
+        <th key={w} className="crm-cell crm-head crm-col-week" title={t('Неделя — с субботы по пятницу: заявки выходных разбирают в понедельник, поэтому они в одной неделе с ним')}>
           <span>{w}</span>
           <span className="crm-week-sub">{tc('crm', 'неделя')}</span>
         </th>

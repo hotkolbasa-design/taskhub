@@ -270,30 +270,45 @@ function buildSpend(
   )
   const budgetKzt: ValuesSet = { dayValues: budgetDays, weekValues: budgetWeeks, total: budgetDays.reduce((a, b) => a + b, 0) }
 
-  function metric(a: ValuesSet, b: ValuesSet, mult = 1): ValuesSet {
-    return {
-      dayValues: days.map((_, i) => safeDiv(a.dayValues[i], b.dayValues[i]) * mult),
-      weekValues: weeks.map((_, i) => safeDiv(a.weekValues[i], b.weekValues[i]) * mult),
-      total: safeDiv(a.total, b.total) * mult,
-    }
-  }
-  function ms(m: MilestoneStat): ValuesSet {
-    return { dayValues: m.dayValues, weekValues: m.weekValues, total: m.total }
-  }
-
   return {
-    spent, impressions, clicks, fbLeads,
+    spent, impressions, clicks, fbLeads, budgetKzt,
+    ...spendRatios({ spent, impressions, clicks, fbLeads, budgetKzt }, leadsMilestone, interviewMilestone, salesMilestone, revenue),
+  }
+}
+
+type SpendRaw = Pick<SpendMetrics, 'spent' | 'impressions' | 'clicks' | 'fbLeads' | 'budgetKzt'>
+type SpendRatios = Omit<SpendMetrics, keyof SpendRaw>
+
+/**
+ * Доли и цены из сумм расходов и этапов воронки. Одни формулы для расчёта месяца и для
+ * пересборки недель в снимках закрытых месяцев (lib/crm/weeks.ts)
+ */
+export function spendRatios(
+  raw: SpendRaw,
+  leads: ValuesSet,
+  interview: ValuesSet | undefined,
+  sales: ValuesSet,
+  revenue: ValuesSet,
+): SpendRatios {
+  const div = (a: number[], b: number[], mult: number) => a.map((x, i) => safeDiv(x, b[i] ?? 0) * mult)
+  const metric = (a: ValuesSet, b: ValuesSet, mult = 1): ValuesSet => ({
+    dayValues: div(a.dayValues, b.dayValues, mult),
+    weekValues: div(a.weekValues, b.weekValues, mult),
+    total: safeDiv(a.total, b.total) * mult,
+  })
+  const { spent, impressions, clicks, fbLeads, budgetKzt } = raw
+  const romi = (a: number[], b: number[]) => a.map((x, i) => safeDiv(x - (b[i] ?? 0), b[i] ?? 0) * 100)
+  return {
     ctr: metric(clicks, impressions, 100),
     costPerClick: metric(spent, clicks),
     costPerLeadAnalytics: metric(spent, fbLeads),
-    budgetKzt,
-    costPerLeadCrm: metric(spent, ms(leadsMilestone)),
-    costPerInterview: interviewMilestone ? metric(spent, ms(interviewMilestone)) : metric(spent, ms(leadsMilestone)),
-    costPerClient: metric(spent, ms(salesMilestone)),
-    costPerClientKzt: metric(budgetKzt, ms(salesMilestone)),
+    costPerLeadCrm: metric(spent, leads),
+    costPerInterview: metric(spent, interview ?? leads),
+    costPerClient: metric(spent, sales),
+    costPerClientKzt: metric(budgetKzt, sales),
     romi: {
-      dayValues: days.map((_, i) => safeDiv(revenue.dayValues[i] - budgetKzt.dayValues[i], budgetKzt.dayValues[i]) * 100),
-      weekValues: weeks.map((_, i) => safeDiv(revenue.weekValues[i] - budgetKzt.weekValues[i], budgetKzt.weekValues[i]) * 100),
+      dayValues: romi(revenue.dayValues, budgetKzt.dayValues),
+      weekValues: romi(revenue.weekValues, budgetKzt.weekValues),
       total: safeDiv(revenue.total - budgetKzt.total, budgetKzt.total) * 100,
     },
   }

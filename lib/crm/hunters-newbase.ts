@@ -167,7 +167,7 @@ async function genders(names: string[]): Promise<Record<string, NbGender>> {
   return out
 }
 
-// Недели — как в остальном разделе (пн–вс); воскресенье 1-го числа приклеивается к первой неделе
+// Недели пн–вс, как в плане хантеров (дашборд CRM считает сб–пт); воскресенье 1-го числа приклеивается к первой неделе
 function monthWeeks(mk: string): string[][] {
   const groups = getWeekGroups(monthDays(mk))
   if (groups.length > 1 && groups[0].length === 1) groups.splice(0, 2, [...groups[0], ...groups[1]])

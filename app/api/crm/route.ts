@@ -3,6 +3,7 @@ import { t } from '@/lib/i18n'
 import { revalidateTag } from 'next/cache'
 import { computeDashboardData, getCachedDashboard, getAvailableMonths, crmCacheTag } from '@/lib/crm/compute'
 import { readSnapshot, writeSnapshot, deleteSnapshot } from '@/lib/crm/snapshots'
+import { regroupWeeks } from '@/lib/crm/weeks'
 import { saveSpendValue, saveRateValue } from '@/lib/crm/spend'
 import { runAdAutofill, AUTOFILL_START, GOOGLE_SOURCE, META_SOURCES } from '@/lib/crm/ad-autofill'
 import { getExcludedSources, saveExcludedSources, saveMergedGroups, saveMonthPlan } from '@/lib/crm/settings'
@@ -74,7 +75,7 @@ export async function GET(req: NextRequest) {
       if (fresh) revalidateTag(crmCacheTag(month), 'max')
 
       const data = snapshot
-        ? { ...dropRetiredMilestones(snapshot), frozen: true }
+        ? { ...dropRetiredMilestones(regroupWeeks(snapshot)), frozen: true }
         : { ...(await getCachedDashboard(month)), frozen: false }
 
       const excludedSources = await getExcludedSources()

@@ -280,6 +280,16 @@ export function weekKey(days: string[]): string {
 }
 
 /**
+ * Ручной вес недели. До 14.12.2026 недели шли пн–вс, и вес записан ключом понедельника.
+ * Новая неделя сб–пт содержит те же рабочие дни, что неделя этого понедельника, — вес переезжает
+ * к ней сам, пока план не сохранят заново под новым ключом
+ */
+function weekWeight(weights: Record<string, number>, days: string[]): number {
+  const monday = days.find(d => new Date(`${d}T00:00:00Z`).getUTCDay() === 1)
+  return weights[weekKey(days)] ?? (monday ? weights[monday] : undefined) ?? 1
+}
+
+/**
  * Недельная разбивка. Прошедшие недели закрыты: их план остаётся как исторический
  * ориентир, а в итог месяца идёт факт. Остаток цели раскладывается на открытые недели,
  * поэтому план впереди всегда сходится с целью месяца, даже если начало провалено.
@@ -302,7 +312,7 @@ export function buildWeekPlan(data: DashData, plan: MonthPlan, todayIso: string)
     workdays: workdays(days),
     closed: closed[i],
     current: i === current,
-    weight: plan.weights[weekKey(days)] ?? 1,
+    weight: weekWeight(plan.weights, days),
     plan: emptyMetrics(),
     even: emptyMetrics(),
     fact: facts[i] ?? emptyMetrics(),

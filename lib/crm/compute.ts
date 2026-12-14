@@ -8,7 +8,7 @@ import { readSpendSheet, readRateMap } from './spend'
 import { readAdAutofillStatus } from './ad-autofill'
 import { getMergedGroups, getMonthPlans, getHunters } from './settings'
 import { DEFAULT_PLAN } from './plan'
-import { getMonthDays, getWeekGroups, formatDay, formatWeek } from './utils'
+import { getMonthDays, getLeadWeekGroups, formatDay, formatWeek } from './utils'
 import type { DashData } from './types'
 import { t } from '@/lib/i18n'
 
@@ -56,7 +56,7 @@ export async function computeDashboardData(monthKey: string): Promise<DashData> 
   const month = parseInt(monthStr) - 1  // 0-indexed
 
   const days = getMonthDays(year, month)
-  const weeks = getWeekGroups(days)
+  const weeks = getLeadWeekGroups(days)
 
   // Fetch all data in parallel (including auto exchange rate)
   // Прошлые месяцы живут снапшотами: 3-го числа их фиксирует /api/cron/freeze,

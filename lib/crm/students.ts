@@ -494,7 +494,7 @@ export type StudentStats = {
   net: number
   /** По дням месяца, для графика */
   days: { date: string; enrolled: number; expelled: number; total: number }[]
-  /** Те же данные, свёрнутые в недели пн–вс — как в остальных разрезах CRM */
+  /** Те же данные, свёрнутые в недели пн–вс (дашборд CRM считает лиды неделями сб–пт) */
   weeks: { label: string; from: string; to: string; enrolled: number; expelled: number; total: number }[]
   moves: StudentMove[]
 }

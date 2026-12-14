@@ -80,6 +80,7 @@ export const crm: Record<string, string> = {
   'Цена клиента, тнг': 'Cost per customer, ₸',
   'Курс USD / KZT': 'USD / KZT rate',
   // Автозаполнение расходов рекламы
+  'Неделя — с субботы по пятницу: заявки выходных разбирают в понедельник, поэтому они в одной неделе с ним': 'Week runs Saturday to Friday: weekend leads are handled on Monday, so they fall into the same week',
   'Курс Нацбанка РК · заполняется сам каждый день': 'National Bank of Kazakhstan rate · filled in automatically every day',
   'Заполняется само из {platform} · вручную ничего не внесено': 'Filled in automatically from {platform} · nothing entered by hand',
   'Заполняется само из {platform} · вручную: {n} {fields}': 'Filled in automatically from {platform} · entered by hand: {n} {fields}',

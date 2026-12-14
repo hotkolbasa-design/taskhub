@@ -46,21 +46,30 @@ export function getMonthDays(year: number, month: number): string[] {
   return days
 }
 
-// Groups days into Mon–Sun weeks; returns arrays of dateKey strings
-export function getWeekGroups(days: string[]): string[][] {
+// Groups days into weeks starting on firstDay (getUTCDay: 1 = Monday, 6 = Saturday);
+// returns arrays of dateKey strings
+export function getWeekGroups(days: string[], firstDay = 1): string[][] {
   const map = new Map<string, string[]>()
   const order: string[] = []
   for (const dateKey of days) {
     const [y, m, d] = dateKey.split('-').map(Number)
     const date = new Date(Date.UTC(y, m - 1, d))
-    const dow = (date.getUTCDay() + 6) % 7  // 0 = Monday
-    const mondayMs = date.getTime() - dow * 86400 * 1000
-    const mon = new Date(mondayMs)
-    const key = `${mon.getUTCFullYear()}-${String(mon.getUTCMonth() + 1).padStart(2, '0')}-${String(mon.getUTCDate()).padStart(2, '0')}`
+    const back = (date.getUTCDay() - firstDay + 7) % 7
+    const start = new Date(date.getTime() - back * 86400 * 1000)
+    const key = `${start.getUTCFullYear()}-${String(start.getUTCMonth() + 1).padStart(2, '0')}-${String(start.getUTCDate()).padStart(2, '0')}`
     if (!map.has(key)) { map.set(key, []); order.push(key) }
     map.get(key)!.push(dateKey)
   }
   return order.map(k => map.get(k)!)
+}
+
+/**
+ * Недели дашборда CRM («Обзор», «План», «Воронки CRM», «Маркетинг РНП») — с субботы по пятницу
+ * (замечание 110): заявки выходных разбирают в понедельник, и в одной неделе с ним конверсия
+ * недели не рвётся. Хантеры и ученики считают неделями пн–вс — getWeekGroups(days)
+ */
+export function getLeadWeekGroups(days: string[]): string[][] {
+  return getWeekGroups(days, 6)
 }
 
 // "2026-07-01" → "01.07"
