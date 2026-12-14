@@ -1,9 +1,9 @@
 import { sheetValues, sheetValuesFrom, updateRanges, appendRows } from './sheets'
 import { hasSnapshot } from './snapshots'
 import {
-  SPEND_SHEET, SPEND_FIELDS, MARK_HEADER, MARK_DUPLICATE,
-  parseDateKey, dateIsoToSerial, parseManualFields, formatMark,
-  type SpendField,
+  SPEND_SHEET, SPEND_FIELDS, MARK_HEADER, MARK_DUPLICATE, GOOGLE_SOURCE,
+  parseDateKey, dateIsoToSerial, parseManualFields, formatMark, markPlatform,
+  type SpendField, type AutoPlatform,
 } from './spend'
 import type { AdAutofillStatus } from './types'
 
@@ -12,9 +12,13 @@ import type { AdAutofillStatus } from './types'
  *
  * Выгрузки — отдельные Google-таблицы, их обновляют скрипты в кабинете Google Ads (~03:30 по
  * Алматы) и Apps Script Meta (~07:50). Сервисный аккаунт TaskHub — читатель обеих. Крон
- * /api/cron/ad-autofill в 09:00 переписывает расходы, показы, клики и лиды по каналам за все
- * дни, что есть в выгрузках (30 дней): кабинеты задним числом уточняют цифры. Поле, которое
- * поправили руками в TaskHub (колонка G «вручную: …»), не трогается.
+ * /api/cron/ad-autofill в 09:00 переписывает расходы, показы, клики и лиды за все дни, что есть
+ * в выгрузках (30 дней): кабинеты задним числом уточняют цифры. Поле, которое поправили руками
+ * в TaskHub (колонка G «вручную: …»), не трогается.
+ *
+ * Расход пишется на источник — ту ссылку, с которой приходят заявки, а не на группу: группа в
+ * разделе — сумма своих источников, и новая воронка или группа не требует правки кода.
+ * Google пока одной строкой «Googl»: в его выгрузке нет посадочных страниц.
  */
 
 const GOOGLE_ADS_EXPORT = { id: '1QvVBPFeQCoDkRvNIQZq6p70NkPMSgZ9SONJKN1a6y4Q', sheet: 'Кампании по дням' }
@@ -23,22 +27,29 @@ const META_EXPORT = { id: '1NJvaokxr7dAz_UEpyI4tz4E2wflzQRThs6rzKgPOjfw', sheet:
 // Раньше расходы вносили руками, прошлые месяцы закрыты снимками
 export const AUTOFILL_START = '2026-12-01'
 
-// Каналы автозаполнения — имена источников (и групп) на листе «МаркетингРасходы»
-export const GOOGLE_SOURCE = 'Googl'
-export const META_SOURCES = ['Форма', 'Квиз', 'https://info.globalos.kz/sport', 'ПП'] as const
+export { GOOGLE_SOURCE }
 
-// Слово ищется с начала слова: «форм» не должно сработать на «информ…», «спорт» на «транспорт»,
-// «пп» на «группа». Порядок важен: кампания «Форма (ПП)» — это форма
-const META_RULES: [RegExp, string][] = [
-  [/(^|[^a-zа-яё])форм/i, 'Форма'],
-  [/quiz|квиз/i, 'Квиз'],
-  [/(^|[^a-zа-яё])спорт/i, 'https://info.globalos.kz/sport'],
-  [/(^|[^a-zа-яё])пп($|[^a-zа-яё])/i, 'ПП'],
-]
+// Заявки из лид-форм Meta приходят в CRM с источником «Форма»
+export const FORM_SOURCE = 'Форма'
+// Объявление без ссылки на сайт и без формы (переписка, профиль) — заявки с него не привязать
+export const META_NO_LINK = 'Meta без ссылки'
 
-export function metaChannel(campaign: string): string | null {
-  for (const [re, source] of META_RULES) if (re.test(campaign)) return source
-  return null
+// Ссылки не на сайт: заявка с них приходит не с посадочной страницы
+const NOT_SITE_HOSTS = /(^|\.)(fb\.me|m\.me|wa\.me|whatsapp\.com|facebook\.com|instagram\.com)$/i
+
+/**
+ * Ссылка объявления в том виде, в каком сайт пишет источник заявки: https, без меток и якоря,
+ * без «/» в конце (кроме корня сайта). Ссылка не на сайт — пустая строка.
+ */
+export function normalizeAdLink(raw: unknown): string {
+  const s = String(raw ?? '').trim()
+  if (!s) return ''
+  let u: URL
+  try { u = new URL(/^https?:\/\//i.test(s) ? s : `https://${s}`) } catch { return '' }
+  const host = u.hostname.toLowerCase().replace(/^www\./, '')
+  if (!host.includes('.') || NOT_SITE_HOSTS.test(host)) return ''
+  const path = u.pathname.replace(/\/+$/, '')
+  return `https://${host}${path || '/'}`
 }
 
 type Values = Record<SpendField, number>
@@ -53,6 +64,7 @@ export interface AutofillChange {
   after: Values
   manual: SpendField[]
   duplicates: number[]            // строки-повторы того же дня и канала, обнуляются
+  stale?: boolean                 // строки нет в выгрузке (группа до 14.12.2026, остановленное объявление)
 }
 
 export interface AutofillResult {
@@ -68,8 +80,8 @@ export interface AutofillResult {
   manualKept: number
   rates: { date: string; rate: number }[]
   rateFailed: string[]             // дни, на которые Нацбанк не ответил: на экране — рыночный курс
-  unassigned: { campaign: string; spent: number; from: string; to: string }[]
-  sources: { google: string[]; meta: string[] }
+  staleCleared: number             // строки площадки, которых больше нет в выгрузке, обнулены
+  sources: { google: string[]; meta: string[] }  // источники со строками автозаполнения
   skippedMonths: string[]          // закрыты снимком
   months: string[]                 // затронутые месяцы — для сброса кэша
   errors: string[]
@@ -109,12 +121,15 @@ function columns<K extends string>(header: Cell[], want: Record<K, string>, what
   return out
 }
 
-interface Unassigned { spent: number; from: string; to: string }
-
 interface Parsed {
   totals: Map<string, Values>     // `${дата}|${источник}`
   covered: string[]               // дни, за которые выгрузка отвечает (между первым и последним днём в ней)
-  unassigned: Map<string, Unassigned>
+}
+
+function add(totals: Map<string, Values>, key: string, v: Values) {
+  const t = totals.get(key) ?? zero()
+  for (const f of SPEND_FIELDS) t[f] += v[f]
+  totals.set(key, t)
 }
 
 function parseGoogle(rows: Cell[][], from: string, to: string): Parsed {
@@ -140,16 +155,20 @@ function parseGoogle(rows: Cell[][], from: string, to: string): Parsed {
   }
   // Конверсии Google дробные (модель атрибуции) — лиды дня округляются по сумме дня
   for (const [key, c] of conv) totals.get(key)!.fbLeads = Math.round(c)
-  return { totals, covered: first ? daysBetween(first < from ? from : first, last > to ? to : last) : [], unassigned: new Map() }
+  return { totals, covered: first ? daysBetween(first < from ? from : first, last > to ? to : last) : [] }
 }
 
+/**
+ * Строка выгрузки — объявление за день. Расход идёт на ссылку объявления. Лиды из формы Meta
+ * приходят в CRM источником «Форма»: если у объявления были и лиды формы, деньги, показы и клики
+ * делятся между ссылкой и «Формой» по доле лидов.
+ */
 function parseMeta(rows: Cell[][], from: string, to: string): Parsed {
   const col = columns(rows[0] ?? [], {
-    date: 'Дата', campaign: 'Кампания', spent: 'Расход, USD', impressions: 'Показы',
-    clicks: 'Клики по ссылке', siteLeads: 'Лиды сайта (Meta)', formLeads: 'Лиды форм (Meta)',
+    date: 'Дата', spent: 'Расход, USD', impressions: 'Показы', clicks: 'Клики по ссылке',
+    siteLeads: 'Лиды сайта (Meta)', formLeads: 'Лиды форм (Meta)', link: 'Ссылка объявления', form: 'Лид-форма',
   }, 'Выгрузка Meta')
   const totals = new Map<string, Values>()
-  const unassigned = new Map<string, Unassigned>()
   let first = '', last = ''
   for (const r of rows.slice(1)) {
     const date = parseDateKey(r[col.date])
@@ -157,27 +176,29 @@ function parseMeta(rows: Cell[][], from: string, to: string): Parsed {
     if (!first || date < first) first = date
     if (date > last) last = date
     if (date < from || date > to) continue
-    const campaign = String(r[col.campaign] ?? '').trim()
-    const source = metaChannel(campaign)
-    if (!source) {
-      const spent = num(r[col.spent])
-      if (spent <= 0) continue
-      const u = unassigned.get(campaign) ?? { spent: 0, from: date, to: date }
-      u.spent += spent
-      if (date < u.from) u.from = date
-      if (date > u.to) u.to = date
-      unassigned.set(campaign, u)
+    const site = num(r[col.siteLeads])
+    const form = num(r[col.formLeads])
+    const v: Values = { spent: num(r[col.spent]), impressions: num(r[col.impressions]), clicks: num(r[col.clicks]), fbLeads: site + form }
+    if (SPEND_FIELDS.every(f => v[f] === 0)) continue
+    const link = normalizeAdLink(r[col.link])
+    const formAd = String(r[col.form] ?? '').trim().toLowerCase() === 'да'
+    if (!link) {
+      add(totals, `${date}|${formAd || form > 0 ? FORM_SOURCE : META_NO_LINK}`, v)
       continue
     }
-    const key = `${date}|${source}`
-    const v = totals.get(key) ?? zero()
-    v.spent += num(r[col.spent])
-    v.impressions += num(r[col.impressions])
-    v.clicks += num(r[col.clicks])
-    v.fbLeads += num(r[col.siteLeads]) + num(r[col.formLeads])
-    totals.set(key, v)
+    const share = form > 0 ? form / (site + form) : formAd ? 1 : 0
+    if (share < 1) {
+      add(totals, `${date}|${link}`, {
+        spent: v.spent * (1 - share), impressions: v.impressions * (1 - share), clicks: v.clicks * (1 - share), fbLeads: site,
+      })
+    }
+    if (share > 0) {
+      add(totals, `${date}|${FORM_SOURCE}`, {
+        spent: v.spent * share, impressions: v.impressions * share, clicks: v.clicks * share, fbLeads: share === 1 ? site + form : form,
+      })
+    }
   }
-  return { totals, covered: first ? daysBetween(first < from ? from : first, last > to ? to : last) : [], unassigned }
+  return { totals, covered: first ? daysBetween(first < from ? from : first, last > to ? to : last) : [] }
 }
 
 function rounded(v: Values): Values {
@@ -191,7 +212,7 @@ function rounded(v: Values): Values {
 
 const same = (a: number, b: number) => Math.abs(a - b) < 0.005
 
-/** Статус последнего прогона (K11). Записи до 10.12.2026 не знали каналов и дат кампаний — подставляются. */
+/** Статус последнего прогона (K11). Записи до 10.12.2026 не знали источников — подставляется Google. */
 export async function readAdAutofillStatus(): Promise<AdAutofillStatus | null> {
   try {
     const values = await sheetValues(SPEND_SHEET, 'K11:L11')
@@ -205,10 +226,7 @@ export async function readAdAutofillStatus(): Promise<AdAutofillStatus | null> {
       meta: raw.meta ?? null,
       errors: raw.errors ?? [],
       rateFailed: raw.rateFailed ?? [],
-      unassigned: (raw.unassigned ?? [])
-        .filter(u => u.spent > 0)
-        .map(u => ({ campaign: u.campaign, spent: u.spent, from: u.from ?? raw.from ?? raw.to!, to: u.to ?? raw.to! })),
-      sources: raw.sources ?? { google: [GOOGLE_SOURCE], meta: [...META_SOURCES] },
+      sources: raw.sources ?? { google: [GOOGLE_SOURCE], meta: [] },
     }
   } catch {
     return null
@@ -248,9 +266,9 @@ export async function runAdAutofill(
 
   const result: AutofillResult = {
     at: now.toISOString(), dry, from, to, google: null, meta: null,
-    updated: 0, appended: 0, duplicatesCleared: 0, manualKept: 0,
-    rates: [], rateFailed: [], unassigned: [], skippedMonths: [], months: [], errors,
-    sources: { google: [GOOGLE_SOURCE], meta: [...META_SOURCES] },
+    updated: 0, appended: 0, duplicatesCleared: 0, manualKept: 0, staleCleared: 0,
+    rates: [], rateFailed: [], skippedMonths: [], months: [], errors,
+    sources: { google: [], meta: [] },
   }
   if (from > to) return result
 
@@ -262,20 +280,17 @@ export async function runAdAutofill(
   ])
 
   // Площадка пишется только за дни, что есть в её выгрузке: упавшая выгрузка не превратит расходы в нули
-  const parsed: { parsed: Parsed; sources: readonly string[] }[] = []
+  const parsed: { parsed: Parsed; platform: AutoPlatform; fixed: string[] }[] = []
   const platforms = [
-    { key: 'google' as const, rows: googleRows, parse: parseGoogle, sources: [GOOGLE_SOURCE] },
-    { key: 'meta' as const, rows: metaRows, parse: parseMeta, sources: META_SOURCES },
+    { key: 'google' as const, platform: 'Google' as const, rows: googleRows, parse: parseGoogle, fixed: [GOOGLE_SOURCE] },
+    { key: 'meta' as const, platform: 'Meta' as const, rows: metaRows, parse: parseMeta, fixed: [] as string[] },
   ]
   for (const pl of platforms) {
     if (!pl.rows) continue
     try {
       const p = pl.parse(pl.rows, from, to)
-      parsed.push({ parsed: p, sources: pl.sources })
+      parsed.push({ parsed: p, platform: pl.platform, fixed: pl.fixed })
       if (p.covered.length) result[pl.key] = { from: p.covered[0], to: p.covered[p.covered.length - 1] }
-      for (const [campaign, u] of p.unassigned) {
-        result.unassigned.push({ campaign, spent: Math.round(u.spent * 100) / 100, from: u.from, to: u.to })
-      }
     } catch (e) {
       errors.push(e instanceof Error ? e.message : String(e))
     }
@@ -288,14 +303,24 @@ export async function runAdAutofill(
   await Promise.all(monthsInRange.map(async m => { if (await hasSnapshot(m)) frozen.add(m) }))
   result.skippedMonths = [...frozen]
 
-  // Целевые значения: каждый день выгрузки × каждый канал площадки, канал без показов = нули
+  // Целевые значения: все источники из выгрузки за её дни; постоянный источник (Googl) — каждый день,
+  // без показов = нули. Площадка ключа нужна для пометки и для уборки устаревших строк
   const target = new Map<string, Values>()
-  for (const { parsed: p, sources } of parsed) {
-    for (const date of p.covered) {
-      if (frozen.has(date.slice(0, 7))) continue
-      for (const source of sources) {
-        target.set(`${date}|${source}`, rounded(p.totals.get(`${date}|${source}`) ?? zero()))
+  const platformOf = new Map<string, AutoPlatform>()
+  const coveredBy = new Map<AutoPlatform, Set<string>>()
+  for (const { parsed: p, platform, fixed } of parsed) {
+    const covered = new Set(p.covered.filter(d => !frozen.has(d.slice(0, 7))))
+    coveredBy.set(platform, covered)
+    for (const date of covered) {
+      for (const source of fixed) {
+        target.set(`${date}|${source}`, zero())
+        platformOf.set(`${date}|${source}`, platform)
       }
+    }
+    for (const [key, v] of p.totals) {
+      if (!covered.has(key.split('|')[0])) continue
+      target.set(key, rounded(v))
+      platformOf.set(key, platform)
     }
   }
 
@@ -327,9 +352,11 @@ export async function runAdAutofill(
     const [date, source] = key.split('|')
     const rows = index.get(key) ?? []
 
+    const platform = platformOf.get(key)!
+
     if (!rows.length) {
       if (SPEND_FIELDS.every(f => after[f] === 0)) continue
-      appends.push([dateIsoToSerial(date), source, after.spent, after.impressions, after.clicks, after.fbLeads, formatMark(true, new Set())])
+      appends.push([dateIsoToSerial(date), source, after.spent, after.impressions, after.clicks, after.fbLeads, formatMark(platform, new Set())])
       changes.push({ date, source, row: null, before: null, after, manual: [], duplicates: [] })
       months.add(date.slice(0, 7))
       continue
@@ -343,7 +370,7 @@ export async function runAdAutofill(
     for (const f of manual) next[f] = before[f]
     result.manualKept += manual.size
 
-    const mark = formatMark(true, manual)
+    const mark = formatMark(platform, manual)
     const changed = SPEND_FIELDS.some(f => !same(before[f], next[f])) || String(rowAt(first)[6] ?? '') !== mark
     const dirtyDups = dups.filter(n => {
       const v = cellValues(n)
@@ -363,6 +390,38 @@ export async function runAdAutofill(
     months.add(date.slice(0, 7))
   }
   result.appended = appends.length
+
+  // Строки автозаполнения, которых в выгрузке больше нет: группа, куда писали до 14.12.2026, или
+  // объявление, которое за день перестало открутку. Обнуляются, иначе деньги посчитаются дважды.
+  // Поля «вручную» остаются как есть
+  for (const [key, rows] of index) {
+    if (target.has(key)) continue
+    const [date, source] = key.split('|')
+    for (const n of rows) {
+      const platform = markPlatform(rowAt(n)[6], source)
+      if (!platform || !coveredBy.get(platform)?.has(date)) continue
+      const manual = parseManualFields(rowAt(n)[6])
+      const before = cellValues(n)
+      const next: Values = zero()
+      for (const f of manual) next[f] = before[f]
+      if (SPEND_FIELDS.every(f => same(before[f], next[f]))) continue
+      updates.push({ range: `C${n}:F${n}`, values: [[next.spent, next.impressions, next.clicks, next.fbLeads]] })
+      result.staleCleared++
+      changes.push({ date, source, row: n, before, after: next, manual: [...manual], duplicates: [], stale: true })
+      months.add(date.slice(0, 7))
+    }
+  }
+
+  // Какие источники ведёт автозаполнение — по пометкам листа и новым строкам: по ним раздел
+  // подписывает клетки «заполнено само» и перезапускает день, когда стёрли ручную правку
+  const auto = { Google: new Set<string>(), Meta: new Set<string>() }
+  sheet.slice(1).forEach(r => {
+    const source = String(r[1] ?? '').trim()
+    const platform = markPlatform(r[6], source)
+    if (platform && parseDateKey(r[0]) >= AUTOFILL_START) auto[platform].add(source)
+  })
+  for (const a of appends) auto[platformOf.get(`${parseDateKey(a[0] as number)}|${a[1]}`)!].add(String(a[1]))
+  result.sources = { google: [...auto.Google].sort(), meta: [...auto.Meta].sort() }
 
   // Курс Нацбанка — только на дни без курса: введённый руками остаётся
   const haveRate = new Set(rateRows.filter(r => num(r[1]) > 0).map(r => parseDateKey(r[0])))
@@ -386,7 +445,6 @@ export async function runAdAutofill(
   }
 
   result.months = [...months].sort()
-  result.unassigned.sort((a, b) => b.spent - a.spent)
 
   if (dry) {
     result.changes = changes

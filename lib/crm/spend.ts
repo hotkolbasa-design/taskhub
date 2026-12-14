@@ -65,8 +65,9 @@ export const SPEND_FIELDS: SpendField[] = ['spent', 'impressions', 'clicks', 'fb
 const FIELD_COL: Record<SpendField, string> = { spent: 'C', impressions: 'D', clicks: 'E', fbLeads: 'F' }
 
 /**
- * Колонка G — кто заполнил строку: «авто» ставит автозаполнение из выгрузок рекламных кабинетов,
- * «вручную: Клики, Лиды» — правка в TaskHub. Поля из «вручную» автозаполнение не перезаписывает.
+ * Колонка G — кто заполнил строку: «авто · Meta» / «авто · Google» ставит автозаполнение из выгрузок
+ * рекламных кабинетов, «вручную: Клики, Лиды» — правка в TaskHub. Поля из «вручную» автозаполнение
+ * не перезаписывает.
  */
 const FIELD_MARK: Record<SpendField, string> = { spent: 'Потрачено', impressions: 'Показы', clicks: 'Клики', fbLeads: 'Лиды' }
 export const MARK_HEADER = 'Заполнено'
@@ -83,9 +84,23 @@ export function parseManualFields(mark: unknown): Set<SpendField> {
   return out
 }
 
-export function formatMark(auto: boolean, manual: Set<SpendField>): string {
+// Канал Google автозаполнения — источник на листе расходов
+export const GOOGLE_SOURCE = 'Googl'
+
+export type AutoPlatform = 'Google' | 'Meta'
+
+/** Площадка из пометки «авто · Meta». Пометки до 14.12.2026 писались без площадки: Google вёл только «Googl». */
+export function markPlatform(mark: unknown, source: string): AutoPlatform | null {
+  const s = String(mark ?? '')
+  if (!/авто/i.test(s)) return null
+  if (/google/i.test(s)) return 'Google'
+  if (/meta/i.test(s)) return 'Meta'
+  return source === GOOGLE_SOURCE ? 'Google' : 'Meta'
+}
+
+export function formatMark(auto: AutoPlatform | null, manual: Set<SpendField>): string {
   const parts: string[] = []
-  if (auto) parts.push('авто')
+  if (auto) parts.push(`авто · ${auto}`)
   const fields = SPEND_FIELDS.filter(f => manual.has(f))
   if (fields.length) parts.push(`вручную: ${fields.map(f => FIELD_MARK[f]).join(', ')}`)
   return parts.join('; ')
@@ -112,7 +127,7 @@ export async function saveSpendValue(dateIso: string, source: string, field: str
       else manual.add(f)
       await updateRanges(SHEET, [
         { range: `${FIELD_COL[f]}${i + 2}`, values: [[value ?? 0]] },
-        { range: `G${i + 2}`, values: [[formatMark(/авто/i.test(mark), manual)]] },
+        { range: `G${i + 2}`, values: [[formatMark(markPlatform(mark, source), manual)]] },
       ], 'RAW')
       return
     }
@@ -120,7 +135,7 @@ export async function saveSpendValue(dateIso: string, source: string, field: str
 
   if (value === null) return
   // Write RAW with date serial so source names starting with "+" aren't interpreted as formulas
-  const rowData: (string | number | null)[] = [dateIsoToSerial(dateIso), source, 0, 0, 0, 0, formatMark(false, new Set([f]))]
+  const rowData: (string | number | null)[] = [dateIsoToSerial(dateIso), source, 0, 0, 0, 0, formatMark(null, new Set([f]))]
   rowData[SPEND_FIELDS.indexOf(f) + 2] = value
   await appendRow(SHEET, rowData, 'RAW')
 }

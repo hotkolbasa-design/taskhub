@@ -36,6 +36,7 @@ type DashData = {
     summary: { totalLeads: number; totalSales: number; totalRevenue: number }
     sources: SourceData[]; overall: SourceData
     groups: GroupSourceData[]
+    unlinked?: { source: string; spent: number }[]
   }
   rateMap: Record<string, number>
   plan: MonthPlan
@@ -465,8 +466,6 @@ function autofillStrips(data: DashData): Strip[] {
   const now = almatyNow()
   if (data.monthKey !== now.date.slice(0, 7) && data.monthKey !== st.to.slice(0, 7)) return []
 
-  const monthStart = `${data.monthKey}-01`
-  const monthEnd = `${data.monthKey}-31`
   const at = almatyAt(st.at)
   const when = t('{d} в {time}', { d: fmtDay(at.date), time: at.time })
   const kept = t('Уже внесённые цифры не тронуты.')
@@ -519,14 +518,18 @@ function autofillStrips(data: DashData): Strip[] {
     })
   }
 
-  const lost = st.unassigned.filter(u => u.to >= monthStart && u.from <= monthEnd)
+  // Расход на источник, у которого в месяце нет заявок: карточки у него нет, деньги видны только в общей
+  const lost = data.marketing.unlinked ?? []
   if (lost.length) {
     const money = fmtUsd(lost.reduce((n, u) => n + u.spent, 0))
-    const days = fmtRange(lost.reduce((m, u) => (u.from < m ? u.from : m), lost[0].from), lost.reduce((m, u) => (u.to > m ? u.to : m), lost[0].to))
-    const hint = ' ' + t('В названии кампании должно быть «ПП», «Квиз», «Форма» или «Спорт».')
-    warn.push(lost.length === 1
-      ? { kind: 'warn', head: t('Кампания «{name}» не попала ни в один канал', { name: lost[0].campaign }), body: ' — ' + t('{money} за {days} нигде не учтены.', { money, days }) + hint }
-      : { kind: 'warn', head: t('Кампании {names} не попали ни в один канал', { names: lost.map(u => `«${u.campaign}»`).join(', ') }), body: ' — ' + t('вместе {money} за {days} нигде не учтены.', { money, days }) + hint })
+    const shown = lost.slice(0, 3).map(u => `${u.source} — ${fmtUsd(u.spent)}`).join('; ')
+    const more = lost.length > 3 ? '; ' + t('и ещё {n}', { n: lost.length - 3 }) : ''
+    warn.push({
+      kind: 'warn',
+      title: lost.map(u => `${u.source} — ${fmtUsd(u.spent)}`).join('\n'),
+      head: t('Расход {money} не привязан к источникам заявок', { money }),
+      body: ' — ' + shown + more + '. ' + t('По этим ссылкам в месяце ещё не было заявок. В общей карточке деньги учтены, карточка источника появится с первой заявкой.'),
+    })
   }
 
   const noRate = st.rateFailed.filter(d => d.startsWith(data.monthKey))
@@ -569,8 +572,8 @@ function AutofillStatus({ data }: { data: DashData }) {
 // ─── SpendSection ─────────────────────────────────────────────────────────────
 
 
-function SpendSection({ src, spend, daysIso, data, editable, onSave }: {
-  src: string; spend: Spend; daysIso: string[]; data: DashData; editable: boolean
+function SpendSection({ src, spend, daysIso, data, editable, onSave, note }: {
+  src: string; spend: Spend; daysIso: string[]; data: DashData; editable: boolean; note?: string
   onSave: (dateIso: string, source: string, field: string, value: number | null) => void
 }) {
   const platform = editable ? autoPlatform(data, src) : null
@@ -635,6 +638,7 @@ function SpendSection({ src, spend, daysIso, data, editable, onSave }: {
                 : t('Заполняется само из {platform} · вручную ничего не внесено', { platform: platformName })}
             </span>
           )}
+          {!platform && note && <span className="spend-src">{note}</span>}
         </td>
       </tr>
       {editRow(t('Потрачено, $'), 'spent', spend.spent, '$')}
@@ -946,6 +950,10 @@ function MergedSourceCard({ group, data, onSave, onDelete, allSources, ungrouped
   }
 
   const individualSources = allSources.filter(s => localSources.includes(s.source))
+  // Расход группы — сумма её источников (и её строки, куда писали до 14.12.2026). Когда деньги лежат
+  // на источниках, правятся они, а итог группы только читается; иначе правится строка группы, как раньше
+  const spendOnSources = individualSources.some(s => !!s.spend &&
+    (s.spend.spent.total || s.spend.impressions.total || s.spend.clicks.total || s.spend.fbLeads.total))
 
   return (
     <div className="mb-5">
@@ -1003,14 +1011,15 @@ function MergedSourceCard({ group, data, onSave, onDelete, allSources, ungrouped
         ))}
         {group.revenue && <MoneyRow label={t('Сумма продаж')} v={group.revenue} />}
         {group.spend && (
-          <SpendSection src={group.source} spend={group.spend} daysIso={data.daysIso} data={data} editable onSave={onSave} />
+          <SpendSection src={group.source} spend={group.spend} daysIso={data.daysIso} data={data} editable={!spendOnSources} onSave={onSave}
+            note={spendOnSources ? t('Сумма источников группы · поправить цифру можно в карточке источника') : undefined} />
         )}
       </Card>
 
       {expanded && (
         <div style={{ marginLeft: 24, marginTop: 8, borderLeft: '2px solid var(--border)', paddingLeft: 16 }}>
           {individualSources.map(src => (
-            <SourceCard key={src.source} src={src} data={data} editable={false} onSave={onSave} hideSpend />
+            <SourceCard key={src.source} src={src} data={data} editable={spendOnSources} onSave={onSave} hideSpend={!spendOnSources} />
           ))}
         </div>
       )}

@@ -234,8 +234,12 @@ function buildRevenue(
   return { dayValues, weekValues, total: dayValues.reduce((a, b) => a + b, 0) }
 }
 
+/**
+ * sources: null — все строки листа (общая карточка); список — сумма этих источников
+ * (у группы — её источники и строка с именем группы, куда расход писали до 14.12.2026).
+ */
 function buildSpend(
-  source: string | null,
+  sources: string[] | null,
   days: string[],
   weeks: string[][],
   spendMap: SpendMap,
@@ -247,11 +251,11 @@ function buildSpend(
 ): SpendMetrics {
   function getRaw(field: keyof SpendMap[string]): ValuesSet {
     const dayValues = days.map(dateKey => {
-      if (source === null) {
+      if (sources === null) {
         const prefix = dateKey + '|'
         return Object.keys(spendMap).filter(k => k.startsWith(prefix)).reduce((s, k) => s + spendMap[k][field], 0)
       }
-      return spendMap[dateKey + '|' + source]?.[field] ?? 0
+      return sources.reduce((s, src) => s + (spendMap[dateKey + '|' + src]?.[field] ?? 0), 0)
     })
     const weekValues = weeks.map(w =>
       w.reduce((s, d) => { const i = days.indexOf(d); return s + (i >= 0 ? dayValues[i] : 0) }, 0)
@@ -415,7 +419,7 @@ export function buildMarketingStats(
     const list = getMilestonesForSource(src)
     const milestones = buildMilestones(leadsRows, dealsRows, days, weeks, filter, list, dropped, verdicts)
     const revenue = buildRevenue(dealsRows, days, weeks, filter)
-    const spend = buildSpend(src, days, weeks, spendMap, rateMap, milestones[0], milestones[2], milestones[milestones.length - 1], revenue)
+    const spend = buildSpend([src], days, weeks, spendMap, rateMap, milestones[0], milestones[2], milestones[milestones.length - 1], revenue)
     return { source: src, milestones, revenue, spend }
   })
 
@@ -456,7 +460,7 @@ export function buildMarketingStats(
       sources: group.sources,
       milestones: mergedMilestones,
       revenue: mergedRevenue,
-      spend: buildSpend(group.name, days, weeks, spendMap, rateMap, leadsMilestone, mergedMilestones[2], salesMilestone, mergedRevenue),
+      spend: buildSpend([...new Set([...group.sources, group.name])], days, weeks, spendMap, rateMap, leadsMilestone, mergedMilestones[2], salesMilestone, mergedRevenue),
     }
   })
 
@@ -465,5 +469,27 @@ export function buildMarketingStats(
     overall: { milestones: overallMilestones, revenue: overallRevenue, spend: overallSpend },
     sources: sourceStats,
     groups: groupStats,
+    unlinked: unlinkedSpend(spendMap, days, sources, groups),
   }
+}
+
+/**
+ * Расход за месяц, который не попал ни в одну карточку: источника нет среди заявок и сделок
+ * (по ссылке ещё не было заявок, объявление без ссылки) и это не имя группы. В общей карточке
+ * эти деньги есть — список показывает, откуда они.
+ */
+function unlinkedSpend(spendMap: SpendMap, days: string[], sources: string[], groups: MergedGroup[]): { source: string; spent: number }[] {
+  const daySet = new Set(days)
+  const known = new Set([...sources, ...groups.map(g => g.name)])
+  const out = new Map<string, number>()
+  for (const [key, v] of Object.entries(spendMap)) {
+    const cut = key.indexOf('|')
+    const source = key.slice(cut + 1)
+    if (!daySet.has(key.slice(0, cut)) || known.has(source) || !v.spent) continue
+    out.set(source, (out.get(source) ?? 0) + v.spent)
+  }
+  return [...out]
+    .map(([source, spent]) => ({ source, spent: Math.round(spent * 100) / 100 }))
+    .filter(u => u.spent > 0)
+    .sort((a, b) => b.spent - a.spent)
 }

@@ -5,7 +5,7 @@ import { computeDashboardData, getCachedDashboard, getAvailableMonths, crmCacheT
 import { readSnapshot, writeSnapshot, deleteSnapshot } from '@/lib/crm/snapshots'
 import { regroupWeeks } from '@/lib/crm/weeks'
 import { saveSpendValue, saveRateValue } from '@/lib/crm/spend'
-import { runAdAutofill, AUTOFILL_START, GOOGLE_SOURCE, META_SOURCES } from '@/lib/crm/ad-autofill'
+import { runAdAutofill, AUTOFILL_START } from '@/lib/crm/ad-autofill'
 import { getExcludedSources, saveExcludedSources, saveMergedGroups, saveMonthPlan } from '@/lib/crm/settings'
 import { normalizePlan } from '@/lib/crm/plan'
 import { freezeHunterMonth } from '@/lib/crm/hunters'
@@ -193,8 +193,9 @@ export async function POST(req: NextRequest) {
       const value = body.value === null || body.value === '' ? null : Number(body.value) || 0
       const dateIso = String(body.dateIso ?? '')
       await saveSpendValue(dateIso, body.source, body.field, value)
-      const autoChannel = body.source === GOOGLE_SOURCE || (META_SOURCES as readonly string[]).includes(body.source)
-      if (value === null && autoChannel && dateIso >= AUTOFILL_START && !isDemo()) {
+      // Какой источник есть в выгрузке за этот день, знает только сама выгрузка: прогон дня трогает
+      // лишь её источники, остальным стёртое поле остаётся нулём
+      if (value === null && dateIso >= AUTOFILL_START && !isDemo()) {
         await runAdAutofill({ from: dateIso, to: dateIso, saveStatus: false }).catch(e => {
           console.error('[crm/saveSpend] автозаполнение дня', e instanceof Error ? e.message : e)
         })

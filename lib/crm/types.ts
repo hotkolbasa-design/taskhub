@@ -333,6 +333,7 @@ export type DashData = {
     sources: SourceData[]
     overall: { source?: string; milestones: MilestoneStat[]; revenue?: ValuesSet; spend?: SpendMetrics }
     groups: GroupSourceData[]
+    unlinked?: { source: string; spent: number }[]   // расход месяца мимо карточек источников и групп, $
   }
   rateMap: Record<string, number>
   plan: MonthPlan
@@ -372,8 +373,7 @@ export type AdAutofillStatus = {
   meta: { from: string; to: string } | null
   errors: string[]
   rateFailed: string[]
-  unassigned: { campaign: string; spent: number; from: string; to: string }[]
-  sources: { google: string[]; meta: string[] }        // каналы, которые заполняются сами
+  sources: { google: string[]; meta: string[] }        // источники, которые заполняются сами
 }
 
 // ── Раздел «Хантеры», вид v2 (макет утверждён 02.12.2026) ──────────────────────────────

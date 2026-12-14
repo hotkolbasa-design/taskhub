@@ -22,7 +22,11 @@ const SOURCES: [string, number][] = [
   ['Facebook — UNT prep', 30], ['Facebook — Primary school', 18], ['Instagram', 17], ['Google Ads', 10],
   ['TikTok', 8], ['Website form', 8], ['Referral', 6], ['Inbound call', 3],
 ]
-// расход ведётся по каналу; два источника Facebook сведены в группу «Facebook»
+// расход ведётся по каналу; два источника Facebook сведены в группу «Facebook». С автозаполнения
+// (декабрь 2026) Meta пишет расход на источники группы, до него — строкой группы
+const FB_SPLIT: [string, number][] = [['Facebook — UNT prep', 0.62], ['Facebook — Primary school', 0.38]]
+// новая посадочная, по которой ещё нет заявок: её расход — в жёлтой полосе «не привязан»
+const FB_NO_LEADS = 'Facebook — New landing'
 const PAID: [string, number, number][] = [['Facebook', 34, 52], ['Instagram', 14, 24], ['Google Ads', 11, 19], ['TikTok', 7, 13]]
 const OLD_SOURCE = 'Legacy lead form'
 
@@ -429,8 +433,22 @@ function generate(): Map<string, Grid> {
       const clicks = Math.round(impressions * between(0.009, 0.018))
       const fb = source === 'Facebook' ? Math.round((fbLeadsByDay.get(day) ?? 0) * between(1.0, 1.2)) : 0
       const auto = (source === 'Facebook' || source === 'Google Ads') && day >= AUTO_FROM && day <= autoTo
-      const mark = !auto ? '' : source === 'Facebook' && manualLeadDays.has(day) ? 'авто; вручную: Лиды' : 'авто'
-      spend.push([serial(day), source, spent, impressions, clicks, fb, mark])
+      if (!auto) {
+        spend.push([serial(day), source, spent, impressions, clicks, fb, ''])
+        continue
+      }
+      if (source === 'Google Ads') {
+        spend.push([serial(day), source, spent, impressions, clicks, fb, 'авто · Google'])
+        continue
+      }
+      FB_SPLIT.forEach(([src, k], i) => {
+        const mark = i === 0 && manualLeadDays.has(day) ? 'авто · Meta; вручную: Лиды' : 'авто · Meta'
+        spend.push([serial(day), src, Math.round(spent * k * 100) / 100, Math.round(impressions * k), Math.round(clicks * k), Math.round(fb * k), mark])
+      })
+      if (day >= autoTo - 3 * DAY) {
+        const extra = Math.round(between(4, 7) * 100) / 100
+        spend.push([serial(day), FB_NO_LEADS, extra, Math.round(extra * between(330, 420)), Math.round(extra * between(4, 6)), 0, 'авто · Meta'])
+      }
     }
     rate = Math.min(520, Math.max(495, rate + between(-1.5, 1.5)))
     rates.push([serial(day), Math.round(rate * 10) / 10])
@@ -489,8 +507,8 @@ function generate(): Map<string, Grid> {
       const covered = autoTo >= AUTO_FROM ? { from: iso(Math.max(AUTO_FROM, Date.UTC(new Date(autoTo).getUTCFullYear(), new Date(autoTo).getUTCMonth(), 1))), to } : null
       return {
         at: new Date(autoTo + DAY + (9 * 60 + 4 - 5 * 60) * MIN).toISOString(),
-        to, google: covered, meta: covered, errors: [], rateFailed: [], unassigned: [],
-        sources: { google: ['Google Ads'], meta: ['Facebook'] },
+        to, google: covered, meta: covered, errors: [], rateFailed: [],
+        sources: { google: ['Google Ads'], meta: [...FB_SPLIT.map(([src]) => src), FB_NO_LEADS] },
       }
     })())],
   ]
