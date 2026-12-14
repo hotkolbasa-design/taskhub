@@ -1,7 +1,8 @@
 'use client'
 
 // Раздел CRM → «Месяцы» — перенос утверждённого макета сравнения месяцев один к одному.
-// Цифры — из тех же расчётов, что «Маркетинг РНП» (lib/crm/months-compare.ts).
+// Цифры — из тех же расчётов, что «Маркетинг РНП» (lib/crm/months-compare.ts): по умолчанию
+// месяц = его столбец «Итог» там, идущий месяц — по сегодняшний день включительно.
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import type { MonthSeries, MonthsCompare } from '@/lib/crm/months-compare'
 import { LOCALE, t } from '@/lib/i18n'
@@ -134,7 +135,7 @@ function Spark({ values, dashedLast }: { values: (number | null)[]; dashedLast: 
 export function MonthsView() {
   const [data, setData] = useState<MonthsCompare | null>(null)
   const [err, setErr] = useState('')
-  const [mode, setMode] = useState<Mode>('same')
+  const [mode, setMode] = useState<Mode>('full')
   const tipRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -150,7 +151,8 @@ export function MonthsView() {
     if (!data?.months.length) return null
     const CUR = data.current, N = data.elapsed
     const keys = data.months.map(m => m.key)
-    const upto = (k: string, md: Mode) => (md === 'same' || k === CUR ? N : undefined)
+    // Идущий месяц целиком = все его дни по сегодня, как «Итог» РНП; срез 1–N только в режиме «на ту же дату»
+    const upto = (_k: string, md: Mode) => (md === 'same' ? N : undefined)
     const byMode = (md: Mode) => Object.fromEntries(data.months.map(m => [m.key, metrics(vals(m.overall, upto(m.key, md)))])) as Record<string, Metrics>
     return { CUR, N, keys, upto, M: { same: byMode('same'), full: byMode('full') } }
   }, [data])
@@ -378,8 +380,8 @@ export function MonthsView() {
       <div className="bar-row">
         <div className="hint">{t('Как сравнивать')}</div>
         <div className="seg">
+          <button className={mode === 'full' ? 'on' : ''} onClick={() => setMode('full')}>{t('Итог месяца, как в РНП')}</button>
           <button className={mode === 'same' ? 'on' : ''} onClick={() => setMode('same')}>{t('На ту же дату · 1–{n} число', { n: N })}</button>
-          <button className={mode === 'full' ? 'on' : ''} onClick={() => setMode('full')}>{t('Месяц целиком')}</button>
         </div>
       </div>
 
@@ -408,7 +410,7 @@ export function MonthsView() {
         {t('Месяц к месяцу')}
         <span className="hint">{mode === 'same'
           ? t('— каждый месяц за {span}', { span })
-          : t('— целые месяцы; {m} ещё идёт, его счётчики серые и без сравнения', { m: nomLow(CUR) })}</span>
+          : t('— «Итог» каждого месяца из «Маркетинга РНП»; {m} ещё идёт, его счётчики серые и без сравнения', { m: nomLow(CUR) })}</span>
       </div>
       {mainTable(mode)}
       <div className="legend">

@@ -11,7 +11,7 @@ export type MonthSeries = {
 
 export type MonthsCompare = {
   current: string      // идущий месяц, по Алматы
-  elapsed: number      // сколько его дней прошло целиком: с ними сравниваются прошлые месяцы
+  elapsed: number      // какое сегодня число: столько дней идущего месяца уже в «Итоге» РНП, с ними сравниваются прошлые
   months: { key: string; overall: MonthSeries }[]
   // Группы с расходом в идущем или прошлом месяце: новая группа появится сама, без правки кода
   groups: { name: string; byMonth: (MonthSeries | null)[]; lost: boolean[] }[]
@@ -102,7 +102,8 @@ export async function getMonthsCompare(): Promise<MonthsCompare> {
 
   return {
     current,
-    elapsed: Math.max(1, Number(today.slice(8, 10)) - 1),
+    // По сегодня включительно, чтобы идущий месяц совпадал с «Итогом» РНП
+    elapsed: Number(today.slice(8, 10)),
     months: months.map(({ key, overall }) => ({ key, overall })),
     groups,
   }
