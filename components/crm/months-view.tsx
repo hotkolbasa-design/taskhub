@@ -16,12 +16,14 @@ type Vals = Record<Counter, number>
 type Metrics = Record<Key, number | null>
 type Fmt = (n: number) => string
 
-const NB = ' '   // узкий неразрывный пробел между разрядами
+const NB = ' '   // узкий неразрывный пробел: перед ₸ и %, у стрелок
+// Между разрядами — обычный неразрывный пробел, как на других страницах: узкий в этом шрифте почти не виден
+const GAP = ' '
 const COUNTERS = new Set<Key>(['leads', 'booked', 'held', 'prepay', 'full', 'revenue', 'kzt'])
 
 const grp: Fmt = n => LOCALE === 'en'
   ? Math.round(n).toLocaleString('en-US')
-  : String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, NB)
+  : String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, GAP)
 const money: Fmt = n => `${grp(n)}${NB}₸`
 const pct: Fmt = n => `${Math.round(n * 100)}${NB}%`
 const pct1: Fmt = n => `${(n * 100).toFixed(1).replace('.', LOCALE === 'en' ? '.' : ',')}${NB}%`
@@ -71,11 +73,20 @@ const TILES: { key: Key; label: string; fmt: Fmt; better: Better }[] = [
   { key: 'cPrepay', label: 'Цена предоплаты', fmt: money, better: 'down' },
 ]
 
-const GROUP_ROWS: { key: 'leads' | 'kzt' | 'cpl'; label: string; fmt: Fmt; better: Better }[] = [
+// Группа «Маркетинга РНП» — воронка своего канала: те же этапы, что в общей таблице
+const GROUP_ROWS: { key: Key; label: string; fmt: Fmt; better: Better }[] = [
   { key: 'leads', label: 'Новые заявки', fmt: grp, better: 'up' },
+  { key: 'booked', label: 'Собеседования назначены', fmt: grp, better: 'up' },
+  { key: 'held', label: 'Собеседования проведены', fmt: grp, better: 'up' },
+  { key: 'prepay', label: 'Предоплаты получены', fmt: grp, better: 'up' },
+  { key: 'full', label: 'Полные оплаты', fmt: grp, better: 'up' },
+  { key: 'revenue', label: 'Сумма продаж', fmt: money, better: 'up' },
   { key: 'kzt', label: 'Расход на рекламу', fmt: money, better: null },
   { key: 'cpl', label: 'Цена заявки', fmt: money, better: 'down' },
+  { key: 'cPrepay', label: 'Цена предоплаты', fmt: money, better: 'down' },
 ]
+// Меры, которые без расхода не посчитать
+const SPEND_KEYS = new Set<Key>(['kzt', 'cpl', 'cPrepay'])
 
 /** Счётчики месяца по дням 1..upto (без upto — весь месяц). */
 function vals(s: MonthSeries, upto?: number): Vals {
@@ -302,7 +313,7 @@ export function MonthsView() {
     )
   }
 
-  // ── Каналы: группы «Маркетинга РНП»
+  // ── Группы «Маркетинга РНП»: у каждой своя воронка
   const lostMonths = keys.flatMap((k, i) => {
     const names = data.groups.filter(g => g.lost[i]).map(g => g.name)
     return names.length ? [`${prep(k)} — ${names.join(', ')}`] : []
@@ -315,7 +326,7 @@ export function MonthsView() {
       </tr></thead>
       <tbody>
         {data.groups.flatMap(g => {
-          const gv = keys.map((k, i) => (g.byMonth[i] ? vals(g.byMonth[i]!, upto(k, md)) : null))
+          const gv = keys.map((k, i) => (g.byMonth[i] ? metrics(vals(g.byMonth[i]!, upto(k, md))) : null))
           return [
             <tr key={`${g.name}-sec`}><td className="c lbl sec">{g.name}</td><td className="c sec-fill" colSpan={keys.length} /></tr>,
             ...GROUP_ROWS.map(({ key, label, fmt, better }) => {
@@ -331,20 +342,21 @@ export function MonthsView() {
                       return <td key={k} className={`c val zero${cls}`}><span className="v">—</span><NoDelta /></td>
                     }
                     // Заявки есть, а расхода нет вовсе: расход месяца записан мимо группы
-                    if (key !== 'leads' && g.lost[i]) {
+                    if (SPEND_KEYS.has(key) && g.lost[i]) {
                       prev = null
                       return (
                         <td key={k} className={`c val zero${cls}`}
-                          data-tip={t('{inMonth} расход этого канала не попал в группу — в листе расходов он записан не на неё. Общий итог месяца верный.', { inMonth: cap(prep(k)) })}>
+                          data-tip={t('{inMonth} расход не попал в группу — в листе расходов он записан не на неё. Общий итог месяца верный.', { inMonth: cap(prep(k)) })}>
                           <span className="v">{t('нет')}<sup>*</sup></span><NoDelta />
                         </td>
                       )
                     }
-                    const x = key === 'leads' ? v.leads : key === 'kzt' ? v.kzt : div(v.kzt, v.leads)
-                    const comparable = i > 0 && !(md === 'full' && k === CUR && key !== 'cpl')
+                    const x = v[key]
+                    const inProgress = md === 'full' && k === CUR && COUNTERS.has(key)
+                    const comparable = i > 0 && !inProgress
                     const shown = x == null ? '—' : fmt(x)
                     const cell = (
-                      <td key={k} className={`c val${cls}${!x ? ' zero' : ''}`} data-tip={`${g.name} · ${nom(k)}: ${t(label).toLocaleLowerCase()} — ${shown}`}>
+                      <td key={k} className={`c val${cls}${!x ? ' zero' : ''}${inProgress ? ' partial' : ''}`} data-tip={`${g.name} · ${nom(k)}: ${t(label).toLocaleLowerCase()} — ${shown}`}>
                         <span className="v">{shown}</span>
                         {comparable ? <Delta cur={x} prev={prev} better={better} /> : <NoDelta />}
                       </td>
@@ -431,10 +443,10 @@ export function MonthsView() {
       {data.groups.length > 0 && (
         <>
           <div className="section-label">
-            {t('Каналы по месяцам')}
+            {t('Группы «Маркетинга РНП» по месяцам')}
             <span className="hint">{mode === 'same'
-              ? t('— {span}', { span })
-              : t('— целые месяцы, {m} по {n}-е', { m: nomLow(CUR), n: N })}</span>
+              ? t('— те же группы и источники в них, что в «Маркетинге РНП»; {span}', { span })
+              : t('— те же группы и источники в них, что в «Маркетинге РНП»; целые месяцы, {m} по {n}-е', { m: nomLow(CUR), n: N })}</span>
           </div>
           {groupsTable(mode)}
         </>

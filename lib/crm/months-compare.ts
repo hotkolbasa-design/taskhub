@@ -13,7 +13,7 @@ export type MonthsCompare = {
   current: string      // идущий месяц, по Алматы
   elapsed: number      // какое сегодня число: столько дней идущего месяца уже в «Итоге» РНП, с ними сравниваются прошлые
   months: { key: string; overall: MonthSeries }[]
-  // Группы с расходом в идущем или прошлом месяце: новая группа появится сама, без правки кода
+  // Группы «Маркетинга РНП», где в идущем или прошлом месяце было хоть что-то: новая группа появится сама, без правки кода
   groups: { name: string; byMonth: (MonthSeries | null)[]; lost: boolean[] }[]
 }
 
@@ -89,7 +89,7 @@ export async function getMonthsCompare(): Promise<MonthsCompare> {
       const lost = byMonth.map(s => !!s && sum(s.kzt) === 0 && sum(s.leads) >= 10)
       return { name: names.get(k)!, byMonth, lost, active: recent.some(m => {
         const g = m.d?.marketing?.groups?.find(x => groupKey(x.source) === k)
-        return !!g && sum(series(g, m.days).kzt) > 0
+        return !!g && Object.values(series(g, m.days)).some(a => sum(a) > 0)
       }) }
     })
     .filter(g => g.active)
