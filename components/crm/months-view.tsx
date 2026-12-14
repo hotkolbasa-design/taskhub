@@ -101,7 +101,8 @@ function metrics(v: Vals): Metrics {
   return {
     ...v,
     cv1: div(v.booked, v.leads), cv2: div(v.held, v.booked), cv3: div(v.prepay, v.held), cvAll: div(v.prepay, v.leads),
-    cpl: div(v.kzt, v.leads), cHeld: div(v.kzt, v.held), cPrepay: div(v.kzt, v.prepay),
+    // Без расхода цены нет — прочерк, а не «0 ₸» (группы без рекламы: свой номер, видео)
+    cpl: v.kzt ? div(v.kzt, v.leads) : null, cHeld: v.kzt ? div(v.kzt, v.held) : null, cPrepay: v.kzt ? div(v.kzt, v.prepay) : null,
     romi: div(v.revenue - v.kzt, v.kzt),
   }
 }
