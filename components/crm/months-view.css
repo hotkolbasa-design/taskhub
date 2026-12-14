@@ -1,0 +1,57 @@
+/* Раздел CRM → «Месяцы»: стили утверждённого макета сравнения месяцев, все правила — внутри .mv */
+.mv{color-scheme:light;--bg:#F4F2FD;--surface:#FFFFFF;--surface2:#EAE7F8;--text:#0D0B18;--text2:#6B6489;--accent:#7C5CF6;--green:#12A07A;--red:#E03050;--yellow:#C98A00;--border:#E2DFF5}
+:root[data-theme="dark"] .mv{color-scheme:dark;--bg:#0E0C16;--surface:#191624;--surface2:#262236;--text:#F1EFFA;--text2:#A39DBF;--accent:#9B82FA;--green:#2BB88E;--red:#F0506E;--yellow:#E0A21F;--border:#2E2A42}
+.mv,.mv *{box-sizing:border-box}
+.mv{color:var(--text);font:14px/1.5 var(--font-geologica),system-ui,-apple-system,"Segoe UI",sans-serif;padding-bottom:40px}
+/* сброс Tailwind делает svg блочными — макет свёрстан на умолчаниях браузера */
+.mv svg{display:inline;vertical-align:baseline}
+.mv .seg{display:flex;border:1px solid var(--border);border-radius:10px;overflow:hidden;flex-shrink:0;background:var(--surface)}
+.mv .seg button{font:inherit;font-size:13px;border:0;padding:7px 14px;background:transparent;color:var(--text2);cursor:pointer}
+.mv .seg button.on{background:var(--surface2);color:var(--text);font-weight:600}
+.mv .bar-row{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:8px}
+.mv .section-label{font-size:12px;color:var(--text2);text-transform:uppercase;letter-spacing:.04em;font-weight:500;margin:26px 0 8px;display:flex;align-items:center;gap:8px}
+.mv .section-label .hint{text-transform:none;letter-spacing:0}
+.mv .hint{font-size:12px;color:var(--text2)}
+/* У TaskHub слева меню, плитки уже, чем в макете: колонка не уже своей подписи и числа, на узком экране — 3 × 2 */
+.mv .tiles-box{container-type:inline-size}
+.mv .tiles{display:grid;grid-template-columns:repeat(6,minmax(max-content,1fr));gap:12px}
+@container (max-width:1100px){.mv .tiles{grid-template-columns:repeat(3,1fr)}}
+.mv .tile{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px 16px;min-width:0}
+.mv .tile-l{font-size:12px;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mv .tile-v{font-size:26px;font-weight:600;line-height:1.2;margin:4px 0 6px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.mv .tile-c{display:flex;flex-direction:column;gap:1px}
+.mv .tile-c .d{font-size:13px}
+.mv .tile-p{font-size:12px;color:var(--text2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.mv .card{border:1px solid var(--border);background:var(--surface);border-radius:12px;overflow:hidden}
+.mv .wrap{overflow-x:auto}
+.mv .t{border-collapse:collapse;width:100%}
+.mv .c{padding:8px 10px;font-size:13px;border-bottom:1px solid var(--border);white-space:nowrap;font-variant-numeric:tabular-nums}
+.mv .head{color:var(--text2);font-weight:500;font-size:12px;text-align:right;vertical-align:bottom;background:var(--surface)}
+.mv .head .sub{display:block;font-size:10px;font-weight:400;text-transform:none;color:var(--text2)}
+.mv .head .sub-live{color:var(--accent)}
+.mv .lbl{text-align:left;color:var(--text2);font-weight:500;width:300px;border-right:1px solid var(--border);position:sticky;left:0;background:var(--surface);z-index:1}
+.mv .val{text-align:right;vertical-align:top}
+.mv .val .v{display:block;font-weight:600;color:var(--text)}
+.mv .val.zero .v{color:var(--text2);font-weight:400}
+.mv .val.partial .v{color:var(--text2)}
+.mv .col-cur{background:color-mix(in srgb,var(--accent) 5%,var(--surface))}
+.mv .head.col-cur{color:var(--text);font-weight:600}
+.mv .col-spark{text-align:center;width:120px;border-left:1px solid var(--border)}
+.mv .head.col-spark{text-align:center}
+.mv .sec{font-size:11px;font-weight:600;color:var(--accent);text-transform:uppercase;letter-spacing:.03em;background:var(--surface2);border-right:none}
+.mv .sec-fill{background:var(--surface2)}
+.mv .d{display:block;font-size:11px;font-weight:500;line-height:1.3}
+.mv .d-good{color:var(--green)}.mv .d-bad{color:var(--red)}.mv .d-flat{color:var(--text2)}.mv .d-none{visibility:hidden}
+.mv .charts{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.mv .chart{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px 16px 6px}
+.mv .ch-title{font-weight:600;font-size:14px}
+.mv .ch-sub{font-size:12px;color:var(--text2);margin-bottom:4px}
+.mv .bl{font-size:12px;font-weight:600;fill:var(--text);font-variant-numeric:tabular-nums}
+.mv .bx{font-size:12px;fill:var(--text2)}
+.mv .bx-cur{fill:var(--text);font-weight:600}
+.mv .bar{cursor:default}
+.mv .bar:hover path{opacity:1 !important;filter:brightness(1.08)}
+.mv .foot-note{font-size:12px;color:var(--text2);padding:10px 14px;border-top:1px solid var(--border)}
+.mv .legend{display:flex;gap:18px;flex-wrap:wrap;font-size:12px;color:var(--text2);margin-top:8px}
+.mv .legend span{display:inline-flex;align-items:center;gap:6px}
+.mv .mv-tip{position:fixed;pointer-events:none;background:var(--text);color:var(--bg);font-size:12px;padding:6px 9px;border-radius:8px;max-width:320px;opacity:0;transition:opacity .08s;z-index:10;white-space:normal}

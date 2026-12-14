@@ -14,6 +14,7 @@ import { getNewBase } from '@/lib/crm/hunters-newbase'
 import { saveHunterSettings, saveHunterNote, saveHunters } from '@/lib/crm/settings'
 import { readSheetRows } from '@/lib/crm/read-sheet'
 import { dropRetiredMilestones } from '@/lib/crm/marketing'
+import { getMonthsCompare } from '@/lib/crm/months-compare'
 import { getMonthDays, isTestTitle } from '@/lib/crm/utils'
 import { getStudentStats, syncStudentMoves } from '@/lib/crm/students'
 import { unstable_cache } from 'next/cache'
@@ -79,6 +80,11 @@ export async function GET(req: NextRequest) {
   try {
     if (action === 'months') {
       return NextResponse.json(getAvailableMonths())
+    }
+
+    // Вкладка «Месяцы»: те же цифры, что «Маркетинг РНП», за все месяцы с июля 2026
+    if (action === 'months-compare') {
+      return NextResponse.json(await getMonthsCompare())
     }
 
     if (action === 'data') {

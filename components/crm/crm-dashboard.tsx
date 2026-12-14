@@ -7,6 +7,7 @@ import { PlanView } from './plan-view'
 import { ChannelsView } from './channels-table'
 import { HuntersV2 } from './hunters-v2'
 import StudentsView from './students-view'
+import { MonthsView } from './months-view'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -1423,7 +1424,7 @@ function ConfirmModal({ config, onClose }: { config: ConfirmConfig; onClose: () 
 
 // ─── Main CrmDashboard ────────────────────────────────────────────────────────
 
-const CRM_TABS = ['obzor', 'plan', 'hantery', 'kanaly', 'voronki', 'marketing', 'ucheniki'] as const
+const CRM_TABS = ['obzor', 'plan', 'hantery', 'kanaly', 'voronki', 'marketing', 'mesyacy', 'ucheniki'] as const
 type CrmTab = typeof CRM_TABS[number]
 
 // Вкладка и месяц переживают перезагрузку страницы — и ту, которой раздел «Хантеры» сам переходит
@@ -1657,7 +1658,7 @@ export default function CrmDashboard() {
         {/* Toolbar */}
         <div className="flex items-center gap-3">
           {/* Цифры могут прийти из кэша — показываем, на какой момент они посчитаны */}
-          {data?.computedAt && !data.frozen && (
+          {tab !== 'mesyacy' && data?.computedAt && !data.frozen && (
             <button
               onClick={handleReload}
               title={t('Пересчитать сейчас')}
@@ -1667,10 +1668,10 @@ export default function CrmDashboard() {
               {t('данные на {time} · обновить', { time: new Date(data.computedAt).toLocaleTimeString(INTL_LOCALE, { hour: '2-digit', minute: '2-digit' }) })}
             </button>
           )}
-          {months.length > 0 && (
+          {tab !== 'mesyacy' && months.length > 0 && (
             <MonthDropdown months={months} value={selectedMonth} onChange={setSelectedMonth} />
           )}
-          {data && (
+          {tab !== 'mesyacy' && data && (
             <>
               {data.frozen ? (
                 <>
@@ -1734,14 +1735,14 @@ export default function CrmDashboard() {
               cursor: 'pointer',
             }}
           >
-            {tc('crm', id === 'obzor' ? 'Обзор' : id === 'plan' ? 'План' : id === 'hantery' ? 'Хантеры' : id === 'kanaly' ? 'Каналы' : id === 'voronki' ? 'Воронки CRM' : id === 'marketing' ? 'Маркетинг РНП' : 'Ученики')}
+            {tc('crm', id === 'obzor' ? 'Обзор' : id === 'plan' ? 'План' : id === 'hantery' ? 'Хантеры' : id === 'kanaly' ? 'Каналы' : id === 'voronki' ? 'Воронки CRM' : id === 'marketing' ? 'Маркетинг РНП' : id === 'mesyacy' ? 'Месяцы' : 'Ученики')}
           </button>
         ))}
       </div>
 
       {/* Content */}
       <div className="flex-1 overflow-y-auto px-6 pt-5 pb-4">
-        {loading ? (
+        {tab === 'mesyacy' ? <MonthsView /> : loading ? (
           <div className="flex items-center justify-center py-20 gap-3">
             <span className="w-4 h-4 rounded-full border-2 border-white/20 border-t-white/70 animate-spin" />
             <span className="text-sm" style={{ color: 'var(--text2)' }}>{t('Загрузка данных…')}</span>
