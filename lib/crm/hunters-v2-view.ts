@@ -1,7 +1,7 @@
 // Раздел CRM → «Хантеры», вид v2: страница одной HTML-строкой по утверждённому макету. Функция чистая —
 // без DOM и сети: те же данные дают ту же разметку, поэтому после каждой правки страницу можно перерисовать
 // целиком, а поведение (components/crm/hunters-v2-behaviour.ts) навесить заново.
-import type { HunterCard, HunterReport, HvExpert, HvGrid, HvLink, HvPersonCfg, NbData, NbGender, NbGroup, NbHunter } from './types'
+import type { HunterCard, HunterReport, HvExpert, HvGrid, HvLink, HvPersonCfg, NbData, NbFunnel, NbGender, NbGroup, NbHunter } from './types'
 import { HV_DEFAULT, expertsOf, normFallback, resolveGrids, resolvePerson, worksInMonth } from './hunters-v2-cfg'
 import { LOCALE, numericDate, plural, t } from '@/lib/i18n'
 
@@ -1546,11 +1546,12 @@ function main(c: Ctx): string {
   return `<section><h2>${t('Главное')}</h2><p class="lead">${t('Выводы за месяц — пишутся руками и сохраняются вместе с месяцем.')}</p>${body}</section>`
 }
 
-// ── «Конверсия в запись: новые лиды и база» ──────────────────────────────────────
-// Норма — все записи хантера ÷ лиды, которые он получил за тот же период. Разбивка на новые лиды и базу —
-// справка: без нормы и цвета.
+// ── «Конверсия в запись: новые лиды и база» ─────────────────────────────────────────
+// Новые лиды — поток: записи новых лидов за период ÷ полученные лиды за тот же период, каждое по своей дате, норма.
+// База — от обзвона: скольким людям из базы хантер впервые позвонил и скольких из них записал; запись идёт
+// в неделю и месяц первого звонка, поэтому числитель — часть знаменателя. Нормы у базы нет.
 
-const NB_NORM = 30   // %
+const NB_NORM = 30   // %, новые лиды
 const NB_MIN = 10    // меньше 10 лидов за неделю — процент не оцениваем
 const MONTHS_IN = ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре']
 const NB_GROUPS: Record<NbGroup, [string, string]> = {
@@ -1568,11 +1569,11 @@ const pcH = (a: number, b: number) => esc(pc2(a, b))
 const pw2 = (a: number, b: number) => (b ? Math.round(a / b * 1000) / 10 : 0)
 
 /** Шкала та же, что у всей страницы, но по показанному целому проценту. */
-function nbStatus(bk: number, rv: number): [St, string] {
-  return rv < NB_MIN ? ['na', ''] : status(Math.round(bk / rv * 100) / NB_NORM)
+function nbStatus(bk: number, base: number): [St, string] {
+  return base < NB_MIN ? ['na', ''] : status(Math.round(bk / base * 100) / NB_NORM)
 }
 
-/** judged = false — процент без оценки: справка и неделя, которая ещё идёт. */
+/** judged = false — процент без оценки: база и неделя, которая ещё идёт. */
 function nbMark(bk: number, base: number, judged = true, big = false): [string, St] {
   const [st, ic]: [St, string] = judged ? nbStatus(bk, base) : ['na', '']
   const badge = ic ? `<span class="st ${st}" aria-hidden="true">${ic}</span>` : ''
@@ -1596,49 +1597,59 @@ function genOf(name: string, g: NbGender): string {
   return name
 }
 
-function nbFunnel(g: NbGroup, called: number, reached: number, booked: number, h: NbHunter | null): string {
-  const [name, sub] = NB_GROUPS[g]
-  const [v1, v2, v3] = h
-    ? [gv(h.gender, 'Обзвонила', 'Обзвонил', 'Обзвонил(-а)'), gv(h.gender, 'Дозвонилась', 'Дозвонился', 'Дозвонился(-ась)'),
-      gv(h.gender, 'Записала на консультацию', 'Записал на консультацию', 'Записал(-а) на консультацию')]
-    : [t('Обзвонили'), t('Дозвонились'), t('Записали на консультацию')]
-  const [pc] = nbMark(booked, called, false)
-  const ofReached = t('к дозвонившимся — {p}', { p: pc2(booked, reached) })
-  // в карточке хантера вторая доля не влезает в строку — уходит в подсказку
-  const subN = h
-    ? `<div class="fs-n" title="${esc(ofReached)}">${t('к обзвонённым')}</div>`
-    : `<div class="fs-n">${t('к обзвонённым')} · ${esc(ofReached)}</div>`
-  return `<div class="fun g-${g}${h ? ' fh' : ''}"><div class="fun-t"><span class="gd ${g}" aria-hidden="true"></span>${t(name)}<small>${t(sub)}</small></div>`
-    + `<div class="fs"><div class="fs-top"><span>${v1}</span><b>${fmt(called)}</b></div>`
-    + `<div class="fb"><i style="width:${called ? 100 : 0}%"></i></div>`
-    + `<div class="fs-n">${t('{people} — хотя бы раз позвонили', { people: pl(called, 'человек', 'человека', 'человек') })}</div></div>`
-    + `<div class="fs"><div class="fs-top"><span>${v2}</span><span class="nw"><b>${fmt(reached)}</b> · ${pcH(reached, called)}</span></div>`
-    + `<div class="fb"><i style="width:${pw2(reached, called)}%"></i></div>`
-    + `<div class="fs-n">${t('хотя бы раз поговорили')}</div></div>`
-    + `<div class="fs"><div class="fs-top"><span>${v3}</span><span class="nw"><b>${fmt(booked)}</b> · ${pc}</span></div>`
-    + `<div class="fb"><i style="width:${pw2(booked, called)}%"></i></div>${subN}</div></div>`
+/** Глаголы карточки: h = null — весь отдел, во множественном числе. */
+function nbVerbs(h: NbHunter | null) {
+  return h
+    ? {
+      got: gv(h.gender, 'Получила новых лидов', 'Получил новых лидов', 'Получил(-а) новых лидов'),
+      called: gv(h.gender, 'Обзвонила из базы', 'Обзвонил из базы', 'Обзвонил(-а) из базы'),
+      booked: gv(h.gender, 'Записала на консультацию', 'Записал на консультацию', 'Записал(-а) на консультацию'),
+      reachedTo: gv(h.gender, 'дозвонилась до {r}', 'дозвонился до {r}', 'дозвонился(-ась) до {r}'),
+      ofThem: gv(h.gender, 'из них записала {b}', 'из них записал {b}', 'из них записал(-а) {b}'),
+    }
+    : {
+      got: t('Получили новых лидов'), called: t('Обзвонили из базы'), booked: t('Записали на консультацию'),
+      reachedTo: t('дозвонились до {r}'), ofThem: t('из них записали {b}'),
+    }
 }
 
-/** Главная мера блока: получил лидов → записал на консультацию · %, с нормой. h = null — весь отдел. */
-function nbConv(recv: number, booked: number, h: NbHunter | null): string {
-  const [v1, v2] = h
-    ? [gv(h.gender, 'Получила лидов', 'Получил лидов', 'Получил(-а) лидов'),
-      gv(h.gender, 'Записала на консультацию', 'Записал на консультацию', 'Записал(-а) на консультацию')]
-    : [t('Получили лидов'), t('Записали на консультацию')]
+/** Заголовок группы над её конверсией. */
+const nbGroupH = (g: NbGroup, how: string) =>
+  `<h4 class="gh"><span class="gd ${g}" aria-hidden="true"></span>${t(NB_GROUPS[g][0])}<small>${how}</small></h4>`
+
+/** Новые лиды: получил лидов → записал новых лидов · %, с нормой. */
+function nbConvNew(recv: number, booked: number, h: NbHunter | null): string {
+  const v = nbVerbs(h)
   const [big, st] = nbMark(booked, recv, true, true)
-  const need = Math.round(recv * NB_NORM / 100)
+  // норма засчитана, когда показанный целый процент не ниже нормы, — так число и значок не спорят
+  const need = Math.ceil((NB_NORM - 0.5) * recv / 100 - 1e-9)
   const d = booked - need
   const gap = d < 0 ? t('не хватает {n}', { n: fmt(-d) }) : d === 0 ? t('норма выполнена') : t('на {n} больше нормы', { n: fmt(d) })
   const norm = t('норма {p}%', { p: NB_NORM })
   return `<div class="cv${h ? ' cvh' : ''}"><div class="cv-row">`
-    + `<div class="cv-n"><span>${v1}</span><b>${fmt(recv)}</b></div><span class="cv-ar" aria-hidden="true">→</span>`
-    + `<div class="cv-n"><span>${v2}</span><b>${fmt(booked)}</b></div>`
+    + `<div class="cv-n"><span>${v.got}</span><b>${fmt(recv)}</b></div><span class="cv-ar" aria-hidden="true">→</span>`
+    + `<div class="cv-n"><span>${v.booked}</span><b>${fmt(booked)}</b></div>`
     + `<div class="cv-p">${big}<small>${norm}</small></div></div>`
     + `<div class="fb cv-b"><i class="${st}" style="width:${Math.min(pw2(booked, recv), 100)}%"></i>`
     + `<span class="tk" style="left:${NB_NORM}%" title="${norm}"></span></div>`
     + `<div class="fs-n">${t('По норме — {need} {bookings} от {recv} {leads}: {gap}', {
       need: fmt(need), bookings: pl(need, 'запись', 'записи', 'записей'), recv: fmt(recv), leads: pl(recv, 'лида', 'лидов', 'лидов'), gap,
     })}</div></div>`
+}
+
+/** База: обзвонил из базы → записал из них · %, без нормы; ниже — от дозвонившихся. */
+function nbConvBase(f: NbFunnel, h: NbHunter | null): string {
+  const v = nbVerbs(h)
+  const [big] = nbMark(f.booked, f.called, false, true)
+  const reach = `${v.reachedTo.replace('{r}', `<b>${fmt(f.reached)}</b>`)} · ${pcH(f.reached, f.called)}`
+    + `, ${v.ofThem.replace('{b}', `<b>${fmt(f.bookedReached)}</b>`)} — <b>${pcH(f.bookedReached, f.reached)}</b>`
+  return `<div class="cv cvb${h ? ' cvh' : ''}"><div class="cv-row">`
+    + `<div class="cv-n"><span>${v.called}</span><b>${fmt(f.called)}</b></div><span class="cv-ar" aria-hidden="true">→</span>`
+    + `<div class="cv-n"><span>${v.booked}</span><b>${fmt(f.booked)}</b></div>`
+    + `<div class="cv-p">${big}<small>${t('без нормы')}</small></div></div>`
+    + `<div class="fb cv-b"><i style="width:${Math.min(pw2(f.booked, f.called), 100)}%"></i></div>`
+    + `<div class="fs-n">${t('Скольких из обзвонённых записали — в любой день после первого звонка')}</div>`
+    + `<div class="cv-2">${t('От дозвона: {text}', { text: reach })}</div></div>`
 }
 
 function nbSplit(title: string, a: number, b: number, la: string, lb: string): string {
@@ -1651,7 +1662,7 @@ function nbSplit(title: string, a: number, b: number, la: string, lb: string): s
     + `<span><i class="gd base"></i>${lb} <b>${fmt(b)}</b> · ${pcH(b, s)}</span></div></div>`
 }
 
-const nbBooked = (h: NbHunter) => h.new.booked + h.base.booked
+const nbCalled = (h: NbHunter) => h.new.called + h.base.called
 
 /** Хантеры месяца в порядке страницы; кто есть в расчёте, но не в составе, — в конце, если работал. */
 function nbPeople(c: Ctx, nb: NbData): { h: NbHunter; exp: boolean }[] {
@@ -1663,7 +1674,7 @@ function nbPeople(c: Ctx, nb: NbData): { h: NbHunter; exp: boolean }[] {
     out.push({ h, exp: !!p.expKey })
     left.delete(p.name)
   }
-  for (const h of left.values()) if (h.recv || h.new.called || h.base.called || nbBooked(h)) out.push({ h, exp: false })
+  for (const h of left.values()) if (h.recv || h.newBooked || nbCalled(h)) out.push({ h, exp: false })
   return out
 }
 
@@ -1683,70 +1694,66 @@ function nbWeeks(nb: NbData, people: { h: NbHunter }[]): string {
     const wrote = gv(h.gender, 'записала', 'записал', 'записал(-а)')
     const got = gv(h.gender, 'получила', 'получил', 'получил(-а)')
     const called = gv(h.gender, 'обзвонила', 'обзвонил', 'обзвонил(-а)')
-    const bkW = W.map((_, k) => (h.new.weeks[k]?.[2] ?? 0) + (h.base.weeks[k]?.[2] ?? 0))
-    const allTip = (lead: string, bk: number, rv: number) => t('{lead}: {wrote} {bk} {people}, {got} {rv} {leads} — {p} при норме {norm}', {
-      lead, wrote, bk: fmt(bk), people: pl(bk, 'человека', 'человек', 'человек'), got, rv: fmt(rv), leads: pl(rv, 'лид', 'лида', 'лидов'),
-      p: pc2(bk, rv), norm: `${NB_NORM}%`,
+    const newTip = (lead: string, bk: number, rv: number) => t('{lead}, новые лиды: {got} {rv} {leads}, {wrote} {bk} — {p} при норме {norm}', {
+      lead, got, rv: fmt(rv), leads: pl(rv, 'лид', 'лида', 'лидов'), wrote, bk: fmt(bk), p: pc2(bk, rv), norm: `${NB_NORM}%`,
     })
-    // строка 1 — главная мера: все записи ÷ полученные лиды, с цветом нормы
-    s += `<tr class="r1"><th class="who" rowspan="3">${esc(who)}</th><th class="rl">${t('Все записи')}`
+    // строка 1 — новые лиды: записи ÷ полученные лиды, каждое по своей дате, с цветом нормы
+    s += `<tr class="r1"><th class="who" rowspan="2">${esc(who)}</th>`
+      + `<th class="rl"><span class="gd new" aria-hidden="true"></span>${t(NB_GROUPS.new[0])}`
       + `<small>${t('{wrote} / {got} лидов', { wrote: `<i>${wrote}</i>`, got: `<i>${got}</i>` })}</small></th>`
     W.forEach((w, k) => {
       const lab = span2(w.a, w.b)
       const rv = h.recvWeeks[k] ?? 0
-      const bk = bkW[k]
+      const bk = h.newBookedWeeks[k] ?? 0
       if (!rv && !bk) {
-        s += `<td class="c off" data-tip="${esc(t('{who}, {week}: лидов и записей не было', { who, week: lab }))}">${t('лидов не было')}</td>`
+        s += `<td class="c off" data-tip="${esc(t('{who}, {week}: новых лидов и записей не было', { who, week: lab }))}">${t('лидов не было')}</td>`
         return
       }
-      const tip = allTip(`${who}, ${lab}`, bk, rv)
+      const tip = newTip(`${who}, ${lab}`, bk, rv)
         + (w.open ? t(' — неделя идёт, не оцениваем') : rv < NB_MIN ? t(' — меньше 10 лидов, не оцениваем') : '')
       const [pc, st] = nbMark(bk, rv, !w.open)
       // «na» не ставим классом: общий стиль страницы красит такие клетки серым
       s += `<td class="c all${st === 'na' ? '' : ` ${st}`}" data-tip="${esc(tip)}"><b>${fmt(bk)}</b><span class="of">/ ${fmt(rv)}</span>${pc}</td>`
     })
     {
-      const bk = nbBooked(h)
-      const [pc, st] = nbMark(bk, h.recv)
-      const tip = allTip(t('{who} за {period}', { who, period }), bk, h.recv)
-      s += `<td class="c tot all${st === 'na' ? '' : ` ${st}`}" data-tip="${esc(tip)}"><b>${fmt(bk)}</b><span class="of">/ ${fmt(h.recv)}</span>${pc}</td></tr>`
+      const [pc, st] = nbMark(h.newBooked, h.recv)
+      const tip = newTip(t('{who} за {period}', { who, period }), h.newBooked, h.recv)
+        + (h.recv < NB_MIN ? t(' — меньше 10 лидов, не оцениваем') : '')
+      s += `<td class="c tot all${st === 'na' ? '' : ` ${st}`}" data-tip="${esc(tip)}"><b>${fmt(h.newBooked)}</b><span class="of">/ ${fmt(h.recv)}</span>${pc}</td></tr>`
     }
-    // строки 2–3 — справка: новые лиды и база, записал / обзвонил, без нормы
-    ;(['new', 'base'] as const).forEach((g, j) => {
-      const row = h[g]
-      const name = t(NB_GROUPS[g][0])
-      const low = name.toLowerCase()
-      s += `<tr class="r${j + 2}"><th class="rl"><span class="gd ${g}" aria-hidden="true"></span>${name}<small><i>${wrote}</i> / <i>${called}</i></small></th>`
-      W.forEach((w, k) => {
-        const lab = span2(w.a, w.b)
-        const [c, r, bk] = row.weeks[k] ?? [0, 0, 0]
-        if (!c && !bk) {
-          s += `<td class="c off" data-tip="${esc(t('{who}, {week}: {group} — звонков и записей не было', { who, week: lab, group: low }))}">${t('звонков не было')}</td>`
-          return
-        }
-        const tip = t('{who}, {week}, {group}: {wrote} {bk}, впервые {first} {c} {people}, {reached} до {r} — {p1} к обзвонённым, {p2} к дозвонившимся; для справки, без нормы', {
-          who, week: lab, group: low, wrote, bk: fmt(bk), first: gv(h.gender, 'позвонила', 'позвонил', 'позвонил(-а)'), c: fmt(c),
-          people: pl(c, 'человеку', 'людям', 'людям'), reached: gv(h.gender, 'дозвонилась', 'дозвонился', 'дозвонился(-ась)'), r: fmt(r),
-          p1: pc2(bk, c), p2: pc2(bk, r),
-        })
-        const [pc] = nbMark(bk, c, false)
-        s += `<td class="c ${g}" data-tip="${esc(tip)}"><b>${fmt(bk)}</b><span class="of">/ ${fmt(c)}</span>${pc}</td>`
-      })
-      const tip = t('{who}, {group} за {period}: {wrote} {bk}, {called} {c} — {p} к обзвонённым; для справки, без нормы', {
-        who, group: low, period, wrote, bk: fmt(row.booked), called, c: fmt(row.called), p: pc2(row.booked, row.called),
-      })
-      const [pc] = nbMark(row.booked, row.called, false)
-      s += `<td class="c tot ${g}" data-tip="${esc(tip)}"><b>${fmt(row.booked)}</b><span class="of">/ ${fmt(row.called)}</span>${pc}</td></tr>`
+    // строка 2 — база: скольким впервые позвонил за неделю и скольких из них записал, без нормы
+    const baseTip = (lead: string, [c, r, bk, bkr]: number[]) => t('{lead}, база: впервые {first} {c} {people}, {reached} до {r}, {wrote} из них {bk} — {p1} к обзвонённым, {p2} к дозвонившимся; без нормы', {
+      lead, first: gv(h.gender, 'позвонила', 'позвонил', 'позвонил(-а)'), c: fmt(c), people: pl(c, 'человеку', 'людям', 'людям'),
+      reached: gv(h.gender, 'дозвонилась', 'дозвонился', 'дозвонился(-ась)'), r: fmt(r), wrote, bk: fmt(bk), p1: pc2(bk, c), p2: pc2(bkr, r),
     })
+    s += `<tr class="r2"><th class="rl"><span class="gd base" aria-hidden="true"></span>${t(NB_GROUPS.base[0])}<small><i>${wrote}</i> / <i>${called}</i></small></th>`
+    W.forEach((w, k) => {
+      const lab = span2(w.a, w.b)
+      const x = h.base.weeks[k] ?? [0, 0, 0, 0]
+      if (!x[0]) {
+        s += `<td class="c off" data-tip="${esc(t('{who}, {week}: базу не обзванивали', { who, week: lab }))}">${t('звонков не было')}</td>`
+        return
+      }
+      const [pc] = nbMark(x[2], x[0], false)
+      s += `<td class="c base" data-tip="${esc(baseTip(`${who}, ${lab}`, x))}"><b>${fmt(x[2])}</b><span class="of">/ ${fmt(x[0])}</span>${pc}</td>`
+    })
+    {
+      const b = h.base
+      const [pc] = nbMark(b.booked, b.called, false)
+      const tip = baseTip(t('{who} за {period}', { who, period }), [b.called, b.reached, b.booked, b.bookedReached])
+      s += `<td class="c tot base" data-tip="${esc(tip)}"><b>${fmt(b.booked)}</b><span class="of">/ ${fmt(b.called)}</span>${pc}</td></tr>`
+    }
     if (i < people.length - 1) s += `<tr class="gap"><td colspan="${nw + 3}"></td></tr>`
   })
   s += '</tbody></table></div>'
-  const lg = ([['ok', '✓', 'все записи: 30% от полученных лидов и больше — норма выполнена'], ['warn', '!', '24–29% — 80–99% нормы'],
-    ['bad', '✕', 'меньше 24%']] as const).map(([k, ic, x]) => `<span><span class="sw ${k}"><span class="st ${k}">${ic}</span></span>${t(x)}</span>`).join('')
+  const lo = Math.ceil(NB_NORM * 0.8)
+  const lg = ([['ok', '✓', t('новые лиды: записано {p}% от полученных лидов и больше — норма выполнена', { p: NB_NORM })],
+    ['warn', '!', t('{a}–{b}% — 80–99% нормы', { a: lo, b: NB_NORM - 1 })], ['bad', '✕', t('меньше {p}%', { p: lo })]] as const)
+    .map(([k, ic, x]) => `<span><span class="sw ${k}"><span class="st ${k}">${ic}</span></span>${x}</span>`).join('')
   return s + `<div class="hl">${lg}`
     + `<span><span class="sw all"></span>${t('без цвета: меньше 10 лидов за неделю или неделя ещё идёт')}</span>`
-    + `<span><span class="sw new"></span><span class="sw base"></span>${t('новые лиды и база — для справки, без нормы')}</span>`
-    + `<span><span class="sw off"></span>${t('лидов, звонков или записей не было')}</span></div>`
+    + `<span><span class="sw base"></span>${t('база — без нормы')}</span>`
+    + `<span><span class="sw off"></span>${t('лидов или звонков не было')}</span></div>`
 }
 
 function newBaseBlock(c: Ctx, nb: NbData | 'loading' | 'error' | null | undefined): string {
@@ -1759,44 +1766,53 @@ function newBaseBlock(c: Ctx, nb: NbData | 'loading' | 'error' | null | undefine
   const mi = Number(nb.monthKey.slice(5, 7)) - 1
   const mon = LOCALE === 'en' ? t(MONTHS[mi] ?? '') : MONTHS_IN[mi] ?? ''
   const sum = (f: (h: NbHunter) => number) => people.reduce((a, { h }) => a + f(h), 0)
-  const tot = Object.fromEntries((['new', 'base'] as const).map(g => [g, {
-    called: sum(h => h[g].called), reached: sum(h => h[g].reached), booked: sum(h => h[g].booked),
-  }])) as Record<NbGroup, { called: number; reached: number; booked: number }>
+  const base: NbFunnel = {
+    called: sum(h => h.base.called), reached: sum(h => h.base.reached), booked: sum(h => h.base.booked),
+    bookedReached: sum(h => h.base.bookedReached), weeks: [],
+  }
   const rvAll = sum(h => h.recv)
-  const refH = `<h4 class="ref-h">${t('Для справки — новые лиды и база')}<small>${t('без нормы')}</small></h4>`
+  const bkNew = sum(h => h.newBooked)
+  const hNew = nbGroupH('new', t('от полученных заявок · норма {p}%', { p: NB_NORM }))
+  const hBase = nbGroupH('base', t('от обзвона · без нормы'))
   const out: string[] = [head]
 
-  out.push(`<p class="lead">${t('<b>Конверсия хантера — сколько человек он записал на консультацию ÷ сколько лидов получил за тот же период. Норма — 30%.</b> Получил 20 лидов за день, записал 10 человек — конверсия 50%. <b>Получил лидов</b> — новые заявки из WhatsApp и Instagram, где он ответственный: только вход в «Новую заявку» из начала воронки, без возвратов из «Базы» и переданных в зачисление. Это те же «Заявки», что в разделе «План» → «Хантеры». <b>Записал</b> — все записи на консультацию, новые лиды и база вместе. <b>Запись засчитывается в день, когда её сделали</b>: записал сегодня 10 человек — все 10 идут в сегодняшний день, даже если заявка пришла раньше. Ниже для справки — тот же обзвон и те же записи отдельно по двум группам. <b>Новые лиды</b> — лид в Битриксе создан меньше месяца (30 дней) назад. <b>База</b> — все остальные: лиды старше месяца, лиды из «Реактивации базы», номера из загруженной базы. Нормы у групп нет, цветом они не оцениваются. Как отличаем одних от других — в конце блока.')}</p>`)
+  out.push(`<p class="lead">${t('<b>Новые лиды и база считаются по-разному.</b> <b>Новые лиды</b> — сколько человек хантер записал на консультацию ÷ сколько новых заявок получил за тот же период. Норма — {p}%: получил за неделю 50 лидов, записал 15 — конверсия 30%. <b>Получил лидов</b> — те же «Заявки», что в разделе «План» → «Хантеры». <b>Записал</b> — записи новых лидов в день, когда их сделали. <b>База</b> — скольким людям из базы хантер позвонил и скольких из них записал: сколько базы он взял в работу, видно только по звонкам. Каждый человек считается один раз, его запись идёт в неделю и месяц первого звонка, даже если записали позже. Нормы у базы нет. <b>Новый лид</b> — лид в Битриксе создан меньше месяца (30 дней) назад; <b>база</b> — все остальные: лиды старше месяца, «Реактивация базы», номера из загруженной базы. Как отличаем одних от других — в конце блока.', { p: NB_NORM })}</p>`)
 
   // весь отдел
-  out.push(`<div class="card dep"><h3>${t('Весь отдел')}</h3>${nbConv(rvAll, tot.new.booked + tot.base.booked, null)}${refH}<div class="ov"><div class="ov-l">`
-    + nbSplit(t('Кому звонили в {mon}, человек', { mon }), tot.new.called, tot.base.called, t('Новые лиды'), t('База'))
-    + nbSplit(t('Записали на консультацию в {mon}', { mon }), tot.new.booked, tot.base.booked, t('Новых лидов'), t('Из базы'))
-    + `</div><div class="pair">${(['new', 'base'] as const).map(g => nbFunnel(g, tot[g].called, tot[g].reached, tot[g].booked, null)).join('')}</div></div></div>`)
+  out.push(`<div class="card dep"><h3>${t('Весь отдел')}</h3><div class="two-cv">`
+    + `<div>${hNew}${nbConvNew(rvAll, bkNew, null)}</div><div>${hBase}${nbConvBase(base, null)}</div></div>`
+    + nbSplit(t('Кому звонили в {mon}, человек', { mon }), sum(h => h.new.called), base.called, t('Новые лиды'), t('База'))
+    + '</div>')
 
   // хантеры
   out.push(`<h3 class="sub3">${t('По хантерам')}</h3><div class="cards two">`)
   for (const { h, exp } of people) {
-    const calls = h.new.called + h.base.called
-    const tags = `<span class="tag">${t('{verb} {n} {people}: новых лидов {a}, базы {b}', {
-      verb: gv(h.gender, 'обзвонила', 'обзвонил', 'обзвонил(-а)'), n: fmt(calls), people: pl(calls, 'человека', 'человек', 'человек'),
+    const calls = nbCalled(h)
+    const tags = (calls ? `<span class="tag">${t('{verb} {n} {people}: новых лидов {a}, базы {b}', {
+      verb: gv(h.gender, 'обзвонила', 'обзвонил', 'обзвонил(-а)'), n: fmt(calls), people: pl(calls, 'человека', 'человека', 'человек'),
       a: pcH(h.new.called, calls), b: pcH(h.base.called, calls),
-    })}</span>${exp ? `<span class="tag">${t('ещё и эксперт: проводит консультации, лидов получает меньше')}</span>` : ''}`
+    })}</span>` : '') + (exp ? `<span class="tag">${t('ещё и эксперт: проводит консультации, звонит меньше')}</span>` : '')
     out.push(`<article class="card"><div class="card-h"><h3>${esc(h.short)}</h3><div class="tags">${tags}</div></div>`
-      + nbConv(h.recv, nbBooked(h), h) + refH
-      + `<div class="pair">${nbFunnel('new', h.new.called, h.new.reached, h.new.booked, h)}${nbFunnel('base', h.base.called, h.base.reached, h.base.booked, h)}</div></article>`)
+      + hNew + nbConvNew(h.recv, h.newBooked, h) + hBase + nbConvBase(h.base, h) + '</article>')
   }
   out.push('</div>')
   const pm = nb.prevmonth
-  out.push(`<p class="note">${t('Лиды и записи считаются каждые по своей дате: полученные лиды — по дню заявки, записи — по дню записи. Поэтому в неделю, когда заявок мало, а хантер дописывает тех, кто пришёл раньше, и людей из базы, конверсия выше обычной, а в неделю большого потока — ниже. Это видно в таблице по неделям; за месяц колебания сглаживаются.')}`
-    + (pm ? t(' В {mon} {n} {bookings} — люди, которым впервые позвонили в прошлом месяце.', { mon, n: fmt(pm), bookings: pl(pm, 'запись', 'записи', 'записей') }) : '')
+  const noc = sum(h => h.nocall)
+  const [q3, qn] = nb.quick
+  out.push(`<p class="note"><span class="gd new" aria-hidden="true"></span>${t('<b>Новые лиды:</b> лиды и записи считаются каждые по своей дате — полученные лиды по дню заявки, записи по дню записи. Поэтому в неделю, когда заявок мало, а хантер дописывает пришедших раньше, конверсия выше обычной, а в неделю большого потока — ниже; за месяц колебания сглаживаются.')}`
     + t(' Весь отдел — сумма по хантерам: {n} {leads}, а заявок в разделе «Маркетинг РНП» — {dept}. Заявку, которую передали от одного хантера другому, считают у обоих.', {
       n: fmt(rvAll), leads: pl(rvAll, 'лид', 'лида', 'лидов'), dept: fmt(nb.recvDept),
-    })
+    }) + '</p>')
+  out.push(`<p class="note"><span class="gd base" aria-hidden="true"></span>${t('<b>База:</b> запись засчитывается в неделю и месяц, когда хантер впервые позвонил человеку, а не в день записи: так записанные — часть обзвонённых.')}`
+    + (qn ? t(' Из {n} {bookings} из базы в {mon} {q} сделаны в первые 3 дня после первого звонка, поэтому неделя, которая идёт, ещё немного дорастёт.', {
+      n: fmt(qn), bookings: pl(qn, 'записи', 'записей', 'записей'), mon, q: fmt(q3),
+    }) : '')
+    + (pm ? t(' Ещё {n} {people} из базы в {mon} записали из тех, кому впервые позвонили в прошлом месяце, — они засчитаны прошлому месяцу.', { n: fmt(pm), people: pl(pm, 'человека', 'человека', 'человек'), mon }) : '')
+    + (noc ? t(' {n} {bookings} из базы перепиской, без звонка, в конверсию базы не входят.', { n: fmt(noc), bookings: pl(noc, 'запись', 'записи', 'записей') }) : '')
     + (nb.live ? t(' Месяц идёт: цифры по {date}.', { date: ddmm(nb.today) }) : '') + '</p>')
 
   // недели
-  out.push(`<h3 class="sub3">${t('По неделям')}</h3><p class="lead">${t('Неделя — с понедельника по воскресенье: заявки приходят и в выходные. <b>Верхняя строка хантера</b> — сколько человек он записал на консультацию за неделю, сколько лидов получил за ту же неделю и какую долю первое число составляет от второго; цвет — по норме 30%. Две строки под ней — для справки: те же записи отдельно по новым лидам и базе и скольким людям из каждой группы хантер впервые позвонил за неделю.')}</p>`)
+  out.push(`<h3 class="sub3">${t('По неделям')}</h3><p class="lead">${t('Неделя — с понедельника по воскресенье: заявки приходят и в выходные. <b>Верхняя строка хантера</b> — новые лиды: сколько записал за неделю ÷ сколько лидов получил за ту же неделю, цвет — по норме {p}%. <b>Нижняя</b> — база: скольким людям из базы впервые позвонил за неделю и скольких из них записал, даже если записал позже; без нормы. Неделю, которая идёт, не оцениваем.', { p: NB_NORM })}</p>`)
   out.push(nbWeeks(nb, people))
 
   // как отличаем
@@ -1812,9 +1828,9 @@ function newBaseBlock(c: Ctx, nb: NbData | 'loading' | 'error' | null | undefine
     ['base_nocard', 'base', 'Лида нет — номер только в контактах, из старой базы'],
   ]
   out.push(`<h3 class="sub3">${t('Как отличаем новый лид от базы')}</h3><div class="rule card"><div class="rule-t">`
-    + t('<p>Для каждого человека берём <b>первый звонок хантера ему в этом месяце</b> и смотрим в Битриксе последний лид с тем же номером телефона.</p><ul><li><span class="gd new" aria-hidden="true"></span><b>Новый лид</b> — лид создан меньше 30 дней до этого звонка.</li><li><span class="gd base" aria-hidden="true"></span><b>База</b> — все остальные: лид старше 30 дней, лид или сделка в «Реактивации базы», лида нет или его создал сам звонок хантера.</li></ul>')
-    + `<p>${t('<b>Новый лид считается один раз</b> — в месяце, когда хантер позвонил ему впервые. Если хантер звонит ему и в следующем месяце по тому же лиду, там этот человек среди обзвонённых не считается, а его запись идёт в день записи и остаётся записью нового лида.')}`
-    + (carry ? t(' В {mon} так хантеры продолжили работу с {n} {leads} прошлого месяца.', { mon, n: fmt(carry), leads: pl(carry, 'лидом', 'лидами', 'лидами') }) : '')
+    + t('<p>Для каждого человека берём <b>первый звонок хантера ему в этом месяце</b> и смотрим в Битриксе последний лид с тем же номером телефона.</p><ul><li><span class="gd new" aria-hidden="true"></span><b>Новый лид</b> — лид создан меньше 30 дней до этого звонка. Его запись идёт в конверсию новых лидов.</li><li><span class="gd base" aria-hidden="true"></span><b>База</b> — все остальные: лид старше 30 дней, лид или сделка в «Реактивации базы», лида нет или его создал сам звонок хантера. Его запись идёт в конверсию базы.</li></ul><p>Если хантер записал человека перепиской, не позвонив, группа — по карточке лида на момент записи.</p>')
+    + `<p>${t('<b>Новый лид прошлого месяца</b>, которому хантер звонит и в этом месяце по тому же лиду, в обзвон базы не попадает: это продолжение работы с ним, а не база.')}`
+    + (carry ? t(' В {mon} таких {n} {people}.', { mon, n: fmt(carry), people: pl(carry, 'человек', 'человека', 'человек') }) : '')
     + `${t(' Оставит новую заявку — снова станет новым лидом.')}</p></div>`
     + `<table class="why"><thead><tr><th>${t('Что видно в Битриксе на момент первого звонка')}</th><th>${t('Группа')}</th><th class="num">${t('Людей в {mon}', { mon })}</th></tr></thead><tbody>`
     + rows.map(([k, g, x]) => `<tr><td>${t(x)}</td><td class="grp"><span class="gd ${g}" aria-hidden="true"></span>${t(NB_GROUPS[g][0])}</td>`
@@ -1827,17 +1843,8 @@ function newBaseBlock(c: Ctx, nb: NbData | 'loading' | 'error' | null | undefine
     ['d30', '14–30 дней'], ['d90', '1–3 месяца'], ['old', 'больше 3 месяцев'], ['none', 'карточки нет']]
   const vals = buckets.map(([k, lab]) => ({ k, lab: t(lab), a: AG[`${k}|new`] ?? 0, b: AG[`${k}|base`] ?? 0 }))
   const top = Math.max(...vals.map(v => v.a + v.b)) || 1
-  const { cn: CN, c14: C14 } = nb.n14
-  const d14 = CN[0] - C14[0]
-  const d14b = CN[2] - C14[2]
-  const p14 = pc2(C14[2], C14[0])
-  const pN = pc2(CN[2], CN[0])
   out.push(`<div class="age card"><div class="age-h"><h4>${t('Сколько прошло от последней заявки до первого звонка хантера')}</h4><p>`
     + t('Людей в {mon}, по первому звонку каждого хантера. Звонки делятся на две горки: свежие заявки обзванивают в первые дни, старые — спустя месяцы. Граница в 30 дней проходит по провалу между ними.', { mon })
-    + (d14 ? esc(t(' Заявкам 14–30-дневной давности звонили {n} {people}, ', { n: fmt(d14), people: pl(d14, 'человеку', 'людям', 'людям') })
-      + (d14b ? t('записали {n}', { n: fmt(d14b) }) : t('не записали никого'))
-      + (p14 !== pN ? t(': с границей в 14 дней конверсия новых лидов была бы {a} вместо {b}.', { a: p14, b: pN })
-        : t(', на конверсию новых лидов граница почти не влияет.'))) : '')
     + '</p></div><div class="bars">'
     + vals.map(({ k, lab, a, b }) => {
       const n = a + b
@@ -1857,10 +1864,6 @@ function newBaseBlock(c: Ctx, nb: NbData | 'loading' | 'error' | null | undefine
       n: fmt(h.remind.new + h.remind.base), name: esc(genOf(h.short, h.gender)),
       pron: h.gender === 'f' ? t('она') : h.gender === 'm' ? t('он') : esc(h.short),
     })).join('')
-  const noc = sum(h => h.nocall)
-  const dd = people.map(({ h }) => Math.abs(h.appointed - nbBooked(h)))
-  const dmin = Math.min(...dd)
-  const dmax = Math.max(...dd)
   const reply = R.new_reply ?? 0
   out.push(`<div class="cols2"><div class="card"><h4>${t('Где правило может ошибиться')}</h4><ul class="method">`
     + `<li>${t('Человек из базы ответил на наш звонок или шаблон в WhatsApp, и у него появился свежий лид, — он считается новым. В {mon} таких {n} {people}. Если он заявку не оставлял, а лид завёл сам звонок, — это база, такие лиды правило отличает.', {
@@ -1869,17 +1872,16 @@ function newBaseBlock(c: Ctx, nb: NbData | 'loading' | 'error' | null | undefine
     + `<li>${t('Человек оставил заявку с другого номера: старую карточку не найдём, и он тоже будет новым лидом.')}</li>`
     + `<li>${t('Свежую заявку отметили «Дублем» — это всё равно новый лид: человек сам написал ещё раз.')}</li></ul></div>`
     + `<div class="card"><h4>${t('Что сюда не входит и как считается')}</h4><ul class="method">`
+    + `<li>${t('<b>Получил лидов</b> — лид пришёл в «Новая заявка (WhatsApp)» или «Новая заявка (Instagram)» из начала воронки, ответственный — хантер; возврат из «Базы» и переданные в зачисление не считаются. Это те же «Заявки», что в разделе «План».')}</li>`
+    + `<li>${t('<b>Записали</b> — по листу «⚙ Записи», без переносов 🔄. Новые лиды — в день записи, со звонком и перепиской. База — человека записал тот же хантер, который ему звонил, в любой день после первого звонка; запись идёт неделе и месяцу первого звонка.')}</li>`
+    + `<li>${t('<b>Записи из базы перепиской, без звонка</b>, в конверсию базы не входят: человека нет среди обзвонённых. В {mon} таких записей — {n}.', { mon, n: fmt(noc) })}</li>`
     + `<li>${t('<b>Напоминания</b> — звонок человеку, который уже записан и ждёт консультацию, — не обзвон. В {mon} таких {n} {people}', {
       mon, n: fmt(rem), people: pl(rem, 'человек', 'человека', 'человек'),
     })}${remExp}.</li>`
     + `<li>${t('<b>Дозвонились</b> — хотя бы один исходящий звонок человеку со статусом «Отвечен».')}</li>`
-    + `<li>${t('<b>Записали</b> — по листу «⚙ Записи», без переносов 🔄, в день создания сделки. Новый лид или база — по первому звонку хантера человеку. Если хантер записал человека перепиской, не позвонив, группа — по карточке лида на момент записи; в {mon} таких записей — {n}.', { mon, n: fmt(noc) })}</li>`
-    + `<li>${t('<b>Получил лидов</b> — лид пришёл в «Новая заявка (WhatsApp)» или «Новая заявка (Instagram)» из начала воронки, ответственный — хантер; возврат из «Базы» и переданные в зачисление не считаются. Это те же «Заявки», что в разделе «План».')}</li>`
-    + `<li>${t('«Назначено» в разделе «План» считает переходы лидов в «Собеседование назначено», здесь — записи из «⚙ Записи». В {mon} они расходятся на {d} {bookings} у хантера.', {
-      mon, d: dmin === dmax ? fmt(dmax) : `${fmt(dmin)}–${fmt(dmax)}`, bookings: pl(dmax, 'запись', 'записи', 'записей'),
-    })}</li>`
+    + `<li>${t('«Назначено» в разделе «План» считает переходы лидов в «Собеседование назначено», здесь — записи из «⚙ Записи». Поэтому числа не совпадают.')}</li>`
     + `<li>${t('Человек, которому звонили два хантера, считается у каждого.')}</li>`
-    + `<li>${t('Чем отличается от «Записей на консультацию по неделям»: там записи считаются по дате консультации, здесь — по дню, когда записали. Поэтому итоги двух блоков расходятся на несколько записей.')}</li></ul></div></div>`)
+    + `<li>${t('Чем отличается от «Записей на консультацию по неделям»: там записи считаются по дате консультации, здесь — новые лиды по дню записи, база по неделе первого звонка. Поэтому итоги двух блоков расходятся.')}</li></ul></div></div>`)
   out.push('</section>')
   return out.join('')
 }

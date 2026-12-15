@@ -260,25 +260,32 @@ export type HunterReport = {
   access?: HvAccess
 }
 
-/** Конверсия в запись: новые лиды и база (`lib/crm/hunters-newbase.ts`). Только счётчики, без номеров. */
+/**
+ * Конверсия в запись от обзвона: новые лиды и база (`lib/crm/hunters-newbase.ts`). Только счётчики, без номеров.
+ * Записи — из тех, кому звонили: в неделю первого звонка человеку, когда бы его ни записали.
+ */
 export type NbGroup = 'new' | 'base'
 export type NbGender = 'f' | 'm' | null
 export type NbFunnel = {
   called: number
   reached: number
-  booked: number
-  weeks: [called: number, reached: number, booked: number][]
+  booked: number           // из обзвонённых записано на консультацию
+  bookedReached: number    // из них — те, до кого дозвонились
+  weeks: [called: number, reached: number, booked: number, bookedReached: number][]
 }
 export type NbHunter = {
   name: string            // ФИО из списка хантеров
   short: string
   gender: NbGender
-  recv: number            // лидов получил за месяц (как в разделе «Воронка»)
+  // новые лиды: записи за период ÷ полученные лиды за тот же период, каждое по своей дате
+  recv: number            // получено лидов — «Заявки» раздела «План» → «Хантеры»
   recvWeeks: number[]
-  appointed: number       // назначил собеседований по Битриксу — для сверки с записями
-  new: NbFunnel
+  newBooked: number       // записи новых лидов по дню записи, со звонком и перепиской
+  newBookedWeeks: number[]
+  // база: от обзвона — запись засчитывается человеку и неделе первого звонка
+  new: NbFunnel           // обзвон новых лидов — только для доли «кому звонили»
   base: NbFunnel
-  nocall: number          // записи без звонка этого хантера человеку
+  nocall: number          // записи из базы без звонка этого хантера человеку — в конверсию базы не входят
   remind: Record<NbGroup, number>  // звонки уже записанным людям — не обзвон
 }
 export type NbData = {
@@ -288,12 +295,12 @@ export type NbData = {
   today: string
   weeks: { a: string; b: string; open: boolean }[]
   hunters: NbHunter[]
-  recvDept: number
   reasons: Record<string, number>
   ages: Record<string, number>     // «корзина|new|base» → людей
   carry: Record<NbGroup, number>
-  prevmonth: number
-  n14: { cn: [number, number, number]; c14: [number, number, number] }
+  recvDept: number                 // заявок в «Маркетинге РНП» за месяц
+  prevmonth: number                // записи из базы в этом месяце людям, которым впервые звонили в прошлом
+  quick: [within3days: number, of: number]  // записи из базы в первые 3 дня после первого звонка
 }
 
 export type HunterStat = {

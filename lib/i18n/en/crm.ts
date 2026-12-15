@@ -1162,75 +1162,98 @@ export const crm: Record<string, string> = {
     'In the interviews workbook, on the “⚡ Кнопки” sheet, click “Пересобрать лист текущего месяца” to give the expert their own block there.',
   'Новых имён в Битриксе сейчас нет.': 'There are no new names in Bitrix right now.',
   // «Конверсия в запись: новые лиды и база» (hunters-v2-view.ts)
-  ' В {mon} {n} {bookings} — люди, которым впервые позвонили в прошлом месяце.':
-    ' In {mon}, {n} {bookings} are people first called last month.',
-  ' В {mon} так хантеры продолжили работу с {n} {leads} прошлого месяца.':
-    ' In {mon}, hunters carried on this way with {n} {leads} from last month.',
+  'от полученных заявок · норма {p}%': 'of leads received · {p}% target',
+  'от обзвона · без нормы': 'of people called · no target',
+  '<b>Новые лиды и база считаются по-разному.</b> <b>Новые лиды</b> — сколько человек хантер записал на консультацию ÷ сколько новых заявок получил за тот же период. Норма — {p}%: получил за неделю 50 лидов, записал 15 — конверсия 30%. <b>Получил лидов</b> — те же «Заявки», что в разделе «План» → «Хантеры». <b>Записал</b> — записи новых лидов в день, когда их сделали. <b>База</b> — скольким людям из базы хантер позвонил и скольких из них записал: сколько базы он взял в работу, видно только по звонкам. Каждый человек считается один раз, его запись идёт в неделю и месяц первого звонка, даже если записали позже. Нормы у базы нет. <b>Новый лид</b> — лид в Битриксе создан меньше месяца (30 дней) назад; <b>база</b> — все остальные: лиды старше месяца, «Реактивация базы», номера из загруженной базы. Как отличаем одних от других — в конце блока.':
+    '<b>New leads and the database are counted differently.</b> <b>New leads</b> — how many people the hunter booked for a consultation ÷ how many new inquiries they received in the same period. Target — {p}%: received 50 leads in a week, booked 15 — 30% conversion. <b>Leads received</b> — the same “Leads” as in “Plan” → “Hunters”. <b>Booked</b> — new-lead bookings on the day they were made. <b>Database</b> — how many people from the database the hunter called and how many of them they booked: calls are the only way to see how much of the database they took on. Each person counts once; their booking goes to the week and month of the first call, even if they were booked later. The database has no target. <b>New lead</b> — the Bitrix lead was created less than a month (30 days) ago; <b>database</b> — everyone else: leads older than a month, “Base reactivation”, numbers from the uploaded database. How we tell them apart — at the end of the block.',
+  'Получили новых лидов': 'New leads received',
+  'Обзвонили из базы': 'Called from the database',
+  'дозвонились до {r}': 'reached {r}',
+  'из них записали {b}': 'booked {b} of them',
+  'Скольких из обзвонённых записали — в любой день после первого звонка': 'How many of the people called were booked — on any day after the first call',
+  'От дозвона: {text}': 'Of people reached: {text}',
+  'Получил(-а) новых лидов': 'New leads received',
+  'Обзвонил(-а) из базы': 'Called from the database',
+  'дозвонился(-ась) до {r}': 'reached {r}',
+  'из них записал(-а) {b}': 'booked {b} of them',
+  'Получил новых лидов': 'New leads received',
+  'Обзвонил из базы': 'Called from the database',
+  'дозвонился до {r}': 'reached {r}',
+  'из них записал {b}': 'booked {b} of them',
+  'Получила новых лидов': 'New leads received',
+  'Обзвонила из базы': 'Called from the database',
+  'дозвонилась до {r}': 'reached {r}',
+  'из них записала {b}': 'booked {b} of them',
+  'ещё и эксперт: проводит консультации, звонит меньше': 'also an expert: runs consultations, calls less',
+  '<b>Новые лиды:</b> лиды и записи считаются каждые по своей дате — полученные лиды по дню заявки, записи по дню записи. Поэтому в неделю, когда заявок мало, а хантер дописывает пришедших раньше, конверсия выше обычной, а в неделю большого потока — ниже; за месяц колебания сглаживаются.':
+    '<b>New leads:</b> leads and bookings each count by their own date — leads received by inquiry day, bookings by booking day. So in a week with few inquiries, when the hunter books leads that came earlier, conversion is higher than usual, and in a heavy-inflow week it is lower; over a month the swings even out.',
+  '<b>База:</b> запись засчитывается в неделю и месяц, когда хантер впервые позвонил человеку, а не в день записи: так записанные — часть обзвонённых.':
+    '<b>Database:</b> a booking counts in the week and month when the hunter first called the person, not on the booking day, so the people booked are part of the people called.',
+  ' Из {n} {bookings} из базы в {mon} {q} сделаны в первые 3 дня после первого звонка, поэтому неделя, которая идёт, ещё немного дорастёт.':
+    ' Of {n} database {bookings} in {mon}, {q} were made within 3 days of the first call, so the current week will still grow a little.',
+  ' Ещё {n} {people} из базы в {mon} записали из тех, кому впервые позвонили в прошлом месяце, — они засчитаны прошлому месяцу.':
+    ' Another {n} {people} from the database booked in {mon} were first called last month — they count toward last month.',
+  ' {n} {bookings} из базы перепиской, без звонка, в конверсию базы не входят.':
+    ' {n} database {bookings} made by chat, without a call, are not part of the database conversion.',
+  'Неделя — с понедельника по воскресенье: заявки приходят и в выходные. <b>Верхняя строка хантера</b> — новые лиды: сколько записал за неделю ÷ сколько лидов получил за ту же неделю, цвет — по норме {p}%. <b>Нижняя</b> — база: скольким людям из базы впервые позвонил за неделю и скольких из них записал, даже если записал позже; без нормы. Неделю, которая идёт, не оцениваем.':
+    'A week runs Monday to Sunday: inquiries come in on weekends too. <b>The hunter’s top row</b> — new leads: how many they booked in the week ÷ how many leads they received in the same week; the color is against the {p}% target. <b>The bottom row</b> — database: how many people from the database they first called in the week and how many of them they booked, even if booked later; no target. The current week is not rated.',
+  '{lead}, новые лиды: {got} {rv} {leads}, {wrote} {bk} — {p} при норме {norm}':
+    '{lead}, new leads: {got} {rv} {leads}, {wrote} {bk} — {p} against a {norm} target',
+  '{lead}, база: впервые {first} {c} {people}, {reached} до {r}, {wrote} из них {bk} — {p1} к обзвонённым, {p2} к дозвонившимся; без нормы':
+    '{lead}, database: first {first} {c} {people}, {reached} {r}, {wrote} {bk} of them — {p1} of people called, {p2} of people reached; no target',
+  'новые лиды: записано {p}% от полученных лидов и больше — норма выполнена': 'new leads: {p}% of leads received booked or more — target met',
+  '{a}–{b}% — 80–99% нормы': '{a}–{b}% — 80–99% of target',
+  'меньше {p}%': 'below {p}%',
+  'база — без нормы': 'database — no target',
+  'лидов или звонков не было': 'no leads or calls',
+  '<p>Для каждого человека берём <b>первый звонок хантера ему в этом месяце</b> и смотрим в Битриксе последний лид с тем же номером телефона.</p><ul><li><span class="gd new" aria-hidden="true"></span><b>Новый лид</b> — лид создан меньше 30 дней до этого звонка. Его запись идёт в конверсию новых лидов.</li><li><span class="gd base" aria-hidden="true"></span><b>База</b> — все остальные: лид старше 30 дней, лид или сделка в «Реактивации базы», лида нет или его создал сам звонок хантера. Его запись идёт в конверсию базы.</li></ul><p>Если хантер записал человека перепиской, не позвонив, группа — по карточке лида на момент записи.</p>':
+    '<p>For each person we take <b>the hunter’s first call to them this month</b> and look up the latest Bitrix lead with the same phone number.</p><ul><li><span class="gd new" aria-hidden="true"></span><b>New lead</b> — the lead was created less than 30 days before that call. Their booking goes to the new-lead conversion.</li><li><span class="gd base" aria-hidden="true"></span><b>Database</b> — everyone else: a lead older than 30 days, a lead or deal in “Base reactivation”, no lead at all, or a lead created by the hunter’s call itself. Their booking goes to the database conversion.</li></ul><p>If the hunter booked someone by chat without calling, the group comes from the lead card at the time of booking.</p>',
+  '<b>Новый лид прошлого месяца</b>, которому хантер звонит и в этом месяце по тому же лиду, в обзвон базы не попадает: это продолжение работы с ним, а не база.':
+    '<b>A new lead from last month</b> whom the hunter calls again this month on the same lead is not counted in database calling: this is continued work with them, not the database.',
+  ' В {mon} таких {n} {people}.': ' In {mon} there were {n} such {people}.',
+  '<b>Записали</b> — по листу «⚙ Записи», без переносов 🔄. Новые лиды — в день записи, со звонком и перепиской. База — человека записал тот же хантер, который ему звонил, в любой день после первого звонка; запись идёт неделе и месяцу первого звонка.':
+    '<b>Booked</b> — from the “⚙ Записи” sheet, without reschedules 🔄. New leads — on the booking day, by call or chat. Database — the person was booked by the same hunter who called them, on any day after the first call; the booking goes to the week and month of the first call.',
+  '<b>Записи из базы перепиской, без звонка</b>, в конверсию базы не входят: человека нет среди обзвонённых. В {mon} таких записей — {n}.':
+    '<b>Database bookings by chat, without a call</b>, are not part of the database conversion: the person is not among the people called. In {mon} there were {n} such bookings.',
+  '«Назначено» в разделе «План» считает переходы лидов в «Собеседование назначено», здесь — записи из «⚙ Записи». Поэтому числа не совпадают.':
+    '“Booked” in the “Plan” section counts lead moves into “Interview booked”; here it is bookings from “⚙ Записи”. So the numbers differ.',
+  'Чем отличается от «Записей на консультацию по неделям»: там записи считаются по дате консультации, здесь — новые лиды по дню записи, база по неделе первого звонка. Поэтому итоги двух блоков расходятся.':
+    'How this differs from “Consultation bookings by week”: there bookings count by consultation date, here new leads count by booking day and the database by the week of the first call. So the two blocks’ totals differ.',
+  '{who}, {week}: базу не обзванивали': '{who}, {week}: no database calls',
+  '{who}, {week}: новых лидов и записей не было': '{who}, {week}: no new leads or bookings',
   ' Весь отдел — сумма по хантерам: {n} {leads}, а заявок в разделе «Маркетинг РНП» — {dept}. Заявку, которую передали от одного хантера другому, считают у обоих.':
     ' The whole team is the sum over hunters: {n} {leads}, while the “Marketing KPIs” tab shows {dept} leads. A lead handed from one hunter to another counts for both.',
-  ' Заявкам 14–30-дневной давности звонили {n} {people}, ': ' {n} {people} with leads 14–30 days old were called, ',
   ' Месяц идёт: цифры по {date}.': ' The month is in progress: figures as of {date}.',
   ' Оставит новую заявку — снова станет новым лидом.': ' If they submit a new inquiry, they become a new lead again.',
   ' — меньше 10 лидов, не оцениваем': ' — fewer than 10 leads, not rated',
   ' — неделя идёт, не оцениваем': ' — week in progress, not rated',
   ', из них {n} у {name}: {pron} звонит записанным как эксперт': ', {n} of them by {name}: {pron} calls booked clients as an expert',
-  ', на конверсию новых лидов граница почти не влияет.': ', so the cutoff barely affects new-lead conversion.',
   '14–30 дней': '14–30 days',
   '1–3 дня': '1–3 days',
   '1–3 месяца': '1–3 months',
-  '24–29% — 80–99% нормы': '24–29% — 80–99% of target',
   '30 дней': '30 days',
   '3–7 дней': '3–7 days',
   '7–14 дней': '7–14 days',
-  ': с границей в 14 дней конверсия новых лидов была бы {a} вместо {b}.':
-    ': with a 14-day cutoff, new-lead conversion would be {a} instead of {b}.',
   '<b>Дозвонились</b> — хотя бы один исходящий звонок человеку со статусом «Отвечен».':
     '<b>Reached</b> — at least one outgoing call to the person with the “Answered” status.',
-  '<b>Записали</b> — по листу «⚙ Записи», без переносов 🔄, в день создания сделки. Новый лид или база — по первому звонку хантера человеку. Если хантер записал человека перепиской, не позвонив, группа — по карточке лида на момент записи; в {mon} таких записей — {n}.':
-    '<b>Booked</b> — from the “⚙ Записи” sheet, without reschedules 🔄, on the day the deal was created. New lead or database — by the hunter’s first call to the person. If the hunter booked someone by chat without calling, the group comes from the lead card at the time of booking; in {mon} there were {n} such bookings.',
-  '<b>Конверсия хантера — сколько человек он записал на консультацию ÷ сколько лидов получил за тот же период. Норма — 30%.</b> Получил 20 лидов за день, записал 10 человек — конверсия 50%. <b>Получил лидов</b> — новые заявки из WhatsApp и Instagram, где он ответственный: только вход в «Новую заявку» из начала воронки, без возвратов из «Базы» и переданных в зачисление. Это те же «Заявки», что в разделе «План» → «Хантеры». <b>Записал</b> — все записи на консультацию, новые лиды и база вместе. <b>Запись засчитывается в день, когда её сделали</b>: записал сегодня 10 человек — все 10 идут в сегодняшний день, даже если заявка пришла раньше. Ниже для справки — тот же обзвон и те же записи отдельно по двум группам. <b>Новые лиды</b> — лид в Битриксе создан меньше месяца (30 дней) назад. <b>База</b> — все остальные: лиды старше месяца, лиды из «Реактивации базы», номера из загруженной базы. Нормы у групп нет, цветом они не оцениваются. Как отличаем одних от других — в конце блока.':
-    '<b>Hunter conversion — how many people the hunter booked for a consultation ÷ how many leads they received in the same period. Target — 30%.</b> Received 20 leads in a day and booked 10 people — 50% conversion. <b>Leads received</b> — new inquiries from WhatsApp and Instagram assigned to the hunter: only entries into “New lead” from the start of the funnel, without returns from “Base” and leads moved to enrollment. These are the same “Leads” as in “Plan” → “Hunters”. <b>Booked</b> — all consultation bookings, new leads and database together. <b>A booking counts on the day it was made</b>: booked 10 people today — all 10 go to today, even if the inquiry came earlier. Below, for reference, the same calling and the same bookings split into two groups. <b>New leads</b> — the Bitrix lead was created less than a month (30 days) ago. <b>Database</b> — everyone else: leads older than a month, leads from “Base reactivation”, numbers from the uploaded database. The groups have no target and are not color-rated. How we tell them apart is at the end of the block.',
   '<b>Напоминания</b> — звонок человеку, который уже записан и ждёт консультацию, — не обзвон. В {mon} таких {n} {people}':
     '<b>Reminders</b> — a call to someone already booked and waiting for a consultation is not prospecting. In {mon} there were {n} such {people}',
-  '<b>Новый лид считается один раз</b> — в месяце, когда хантер позвонил ему впервые. Если хантер звонит ему и в следующем месяце по тому же лиду, там этот человек среди обзвонённых не считается, а его запись идёт в день записи и остаётся записью нового лида.':
-    '<b>A new lead counts once</b> — in the month the hunter first called them. If the hunter calls them again next month on the same lead, they are not counted among people called there, while their booking goes to the booking day and stays a new-lead booking.',
   '<b>Получил лидов</b> — лид пришёл в «Новая заявка (WhatsApp)» или «Новая заявка (Instagram)» из начала воронки, ответственный — хантер; возврат из «Базы» и переданные в зачисление не считаются. Это те же «Заявки», что в разделе «План».':
     '<b>Leads received</b> — a lead entered “New lead (WhatsApp)” or “New lead (Instagram)” from the start of the funnel with the hunter responsible; returns from “Base” and leads moved to enrollment do not count. These are the same “Leads” as in the “Plan” section.',
-  '<p>Для каждого человека берём <b>первый звонок хантера ему в этом месяце</b> и смотрим в Битриксе последний лид с тем же номером телефона.</p><ul><li><span class="gd new" aria-hidden="true"></span><b>Новый лид</b> — лид создан меньше 30 дней до этого звонка.</li><li><span class="gd base" aria-hidden="true"></span><b>База</b> — все остальные: лид старше 30 дней, лид или сделка в «Реактивации базы», лида нет или его создал сам звонок хантера.</li></ul>':
-    '<p>For each person we take <b>the hunter’s first call to them this month</b> and look up the latest Bitrix lead with the same phone number.</p><ul><li><span class="gd new" aria-hidden="true"></span><b>New lead</b> — the lead was created less than 30 days before that call.</li><li><span class="gd base" aria-hidden="true"></span><b>Database</b> — everyone else: a lead older than 30 days, a lead or deal in “Base reactivation”, no lead at all, or a lead created by the hunter’s call itself.</li></ul>',
   '{label}: {n} из {total} — {p}': '{label}: {n} of {total} — {p}',
   '{label}: {n} — новые лиды {a}, база {b}': '{label}: {n} — new leads {a}, database {b}',
-  '{lead}: {wrote} {bk} {people}, {got} {rv} {leads} — {p} при норме {norm}':
-    '{lead}: {wrote} {bk} {people}, {got} {rv} {leads} — {p} against a {norm} target',
-  '{people} — хотя бы раз позвонили': '{people} — called at least once',
   '{verb} {n} {people}: новых лидов {a}, базы {b}': '{verb} {n} {people}: new leads {a}, database {b}',
   '{who} за {period}': '{who}, {period}',
-  '{who}, {group} за {period}: {wrote} {bk}, {called} {c} — {p} к обзвонённым; для справки, без нормы':
-    '{who}, {group}, {period}: {wrote} {bk}, {called} {c} — {p} of people called; for reference, no target',
-  '{who}, {week}, {group}: {wrote} {bk}, впервые {first} {c} {people}, {reached} до {r} — {p1} к обзвонённым, {p2} к дозвонившимся; для справки, без нормы':
-    '{who}, {week}, {group}: {wrote} {bk}, first {first} {c} {people}, {reached} {r} — {p1} of people called, {p2} of people reached; for reference, no target',
-  '{who}, {week}: {group} — звонков и записей не было': '{who}, {week}: {group} — no calls or bookings',
-  '{who}, {week}: лидов и записей не было': '{who}, {week}: no leads or bookings',
   '{wrote} / {got} лидов': '{wrote} / {got} leads',
-  '«Назначено» в разделе «План» считает переходы лидов в «Собеседование назначено», здесь — записи из «⚙ Записи». В {mon} они расходятся на {d} {bookings} у хантера.':
-    '“Booked” in the “Plan” section counts lead moves into “Interview booked”; here it is bookings from “⚙ Записи”. In {mon} they differ by {d} {bookings} per hunter.',
   'База': 'Database',
   'Весь отдел': 'Whole team',
-  'Все записи': 'All bookings',
   'Всего людей, которым звонили хантеры': 'Total people called by hunters',
   'Где правило может ошибиться': 'Where the rule can be wrong',
   'Группа': 'Group',
-  'Для справки — новые лиды и база': 'For reference — new leads and database',
-  'Дозвонилась': 'Reached',
-  'Дозвонились': 'Reached',
-  'Дозвонился': 'Reached',
-  'Дозвонился(-ась)': 'Reached',
   'Записал на консультацию': 'Booked for a consultation',
   'Записал(-а) на консультацию': 'Booked for a consultation',
   'Записала на консультацию': 'Booked for a consultation',
   'Записали на консультацию': 'Booked for a consultation',
-  'Записали на консультацию в {mon}': 'Booked for a consultation in {mon}',
-  'Из базы': 'From database',
   'Как отличаем новый лид от базы': 'How we tell a new lead from the database',
   'Кому звонили в {mon}, человек': 'People called in {mon}',
   'Конверсия в запись: новые лиды и база': 'Booking conversion: new leads and database',
@@ -1241,28 +1264,15 @@ export const crm: Record<string, string> = {
   'Лид создан меньше 30 дней назад, но после нашего звонка: человек перезвонил или написал в ответ':
     'Lead created less than 30 days ago, but after our call: the person called back or replied',
   'Лида нет — номер только в контактах, из старой базы': 'No lead — the number is only in contacts, from the old database',
-  'Лиды и записи считаются каждые по своей дате: полученные лиды — по дню заявки, записи — по дню записи. Поэтому в неделю, когда заявок мало, а хантер дописывает тех, кто пришёл раньше, и людей из базы, конверсия выше обычной, а в неделю большого потока — ниже. Это видно в таблице по неделям; за месяц колебания сглаживаются.':
-    'Leads and bookings each count by their own date: leads received by inquiry day, bookings by booking day. So in a week with few inquiries, when the hunter books earlier leads and people from the database, conversion is higher than usual, and in a heavy-inflow week it is lower. The weekly table shows this; over a month the swings even out.',
   'Людей в {mon}': 'People in {mon}',
   'Людей в {mon}, по первому звонку каждого хантера. Звонки делятся на две горки: свежие заявки обзванивают в первые дни, старые — спустя месяцы. Граница в 30 дней проходит по провалу между ними.':
     'People in {mon}, by each hunter’s first call. Calls split into two humps: fresh inquiries are called in the first days, old ones months later. The 30-day cutoff runs through the dip between them.',
   'Не получилось посчитать: Битрикс или таблица звонков не ответили. Нажмите «Пересчитать» вверху страницы.':
     'Could not calculate: Bitrix or the calls sheet did not respond. Click “Recalculate” at the top of the page.',
-  'Неделя — с понедельника по воскресенье: заявки приходят и в выходные. <b>Верхняя строка хантера</b> — сколько человек он записал на консультацию за неделю, сколько лидов получил за ту же неделю и какую долю первое число составляет от второго; цвет — по норме 30%. Две строки под ней — для справки: те же записи отдельно по новым лидам и базе и скольким людям из каждой группы хантер впервые позвонил за неделю.':
-    'A week runs Monday to Sunday: inquiries come in on weekends too. <b>The hunter’s top row</b> — how many people they booked for a consultation in the week, how many leads they received in the same week, and the first number as a share of the second; the color is against the 30% target. The two rows below are for reference: the same bookings split into new leads and database, and how many people from each group the hunter first called that week.',
   'Новые лиды': 'New leads',
-  'Новых лидов': 'New leads',
   'Номер из «Реактивации базы» — статуса лида или воронки сделок': 'A number from “Base reactivation” — a lead status or a deal funnel',
-  'Обзвонил': 'Called',
-  'Обзвонил(-а)': 'Called',
-  'Обзвонила': 'Called',
-  'Обзвонили': 'Called',
   'По норме — {need} {bookings} от {recv} {leads}: {gap}': 'Target — {need} {bookings} from {recv} {leads}: {gap}',
   'По хантерам': 'By hunter',
-  'Получил лидов': 'Leads received',
-  'Получил(-а) лидов': 'Leads received',
-  'Получила лидов': 'Leads received',
-  'Получили лидов': 'Leads received',
   'Свежую заявку отметили «Дублем» — это всё равно новый лид: человек сам написал ещё раз.':
     'A fresh inquiry marked “Duplicate” is still a new lead: the person wrote again on their own.',
   'Сколько прошло от последней заявки до первого звонка хантера': 'Time from the latest inquiry to the hunter’s first call',
@@ -1273,8 +1283,6 @@ export const crm: Record<string, string> = {
   'Человек оставил заявку с другого номера: старую карточку не найдём, и он тоже будет новым лидом.':
     'The person left an inquiry from another number: we will not find the old card, so they also count as a new lead.',
   'Человек, которому звонили два хантера, считается у каждого.': 'A person called by two hunters counts for each.',
-  'Чем отличается от «Записей на консультацию по неделям»: там записи считаются по дате консультации, здесь — по дню, когда записали. Поэтому итоги двух блоков расходятся на несколько записей.':
-    'How this differs from “Consultation bookings by week”: there bookings count by consultation date, here by the day of booking. So the two blocks’ totals differ by a few bookings.',
   'Что видно в Битриксе на момент первого звонка': 'What Bitrix shows at the first call',
   'Что сюда не входит и как считается': 'What is excluded and how it is counted',
   'база (в первых столбцах — лид создал сам звонок хантера или номер из «Реактивации базы»)':
@@ -1282,32 +1290,23 @@ export const crm: Record<string, string> = {
   'без цвета: меньше 10 лидов за неделю или неделя ещё идёт': 'no color: fewer than 10 leads in the week, or the week is still in progress',
   'больше 3 месяцев': 'over 3 months',
   'в месяце 1 день': '1 day in the month',
-  'все записи: 30% от полученных лидов и больше — норма выполнена': 'all bookings: 30% of leads received or more — target met',
   'граница 30 дней': '30-day cutoff',
   'до часа': 'under an hour',
   'дозвонилась': 'reached',
   'дозвонился': 'reached',
   'дозвонился(-ась)': 'reached',
-  'ещё и эксперт: проводит консультации, лидов получает меньше': 'also an expert: runs consultations, receives fewer leads',
   'записал': 'booked',
   'записал(-а)': 'booked',
   'записала': 'booked',
-  'записали {n}': '{n} were booked',
   'звонков не было': 'no calls',
-  'к дозвонившимся — {p}': 'of people reached — {p}',
-  'к обзвонённым': 'of people called',
   'карточки нет': 'no card',
   'лид создан меньше месяца назад': 'lead created less than a month ago',
   'лидов не было': 'no leads',
-  'лидов, звонков или записей не было': 'no leads, calls or bookings',
   'лиды старше месяца и номера без лида': 'leads older than a month and numbers without a lead',
-  'меньше 24%': 'below 24%',
   'месяц': 'month',
   'месяц по {date}': 'month to {date}',
   'на {n} больше нормы': '{n} above target',
-  'не записали никого': 'none were booked',
   'не хватает {n}': '{n} short',
-  'новые лиды и база — для справки, без нормы': 'new leads and database — for reference, no target',
   'новый лид': 'new lead',
   'норма {p}%': 'target {p}%',
   'обзвонил': 'called',
@@ -1321,7 +1320,6 @@ export const crm: Record<string, string> = {
   'получил': 'received',
   'получил(-а)': 'received',
   'получила': 'received',
-  'хотя бы раз поговорили': 'talked at least once',
   'час — сутки': '1 hour – 1 day',
   // вкладка «Месяцы» (components/crm/months-view.tsx)
   'crm|Месяцы': 'Months',
@@ -1388,6 +1386,7 @@ export const crmPlurals: Record<string, [string, string]> = {
   'crm|лида': ['lead', 'leads'],
   'crm|лидом': ['lead', 'leads'],
   'crm|запись': ['booking', 'bookings'],
+  'crm|записи': ['booking', 'bookings'],
   'crm|человека': ['person', 'people'],
   'crm|поле': ['field', 'fields'],
   'crm|человеку': ['person', 'people'],

@@ -3,6 +3,9 @@
 // Человек — номер телефона у конкретного хантера в конкретном месяце. Берём первый исходящий звонок
 // хантера этому номеру в месяце и последний лид Битрикса с тем же номером на этот момент: лиду меньше
 // 30 дней — новый лид, иначе база. Записи — строки «⚙ Записи» без переносов, в день создания сделки.
+// Новые лиды: записи за период ÷ лиды, полученные за тот же период. База — от обзвона: сколько лидов из базы
+// хантер «взял», не видно, поэтому запись засчитывается человеку, которому он звонил, в неделю и месяц первого
+// звонка, когда бы его ни записали. Так числитель — часть знаменателя.
 // Наружу уходят только счётчики: номера телефонов остаются внутри расчёта.
 import { unstable_cache } from 'next/cache'
 import { sheetValuesFrom } from './sheets'
@@ -10,11 +13,11 @@ import { CALLS_SHEET, SOB_SHEET, monthDays, shortName, todayAlmaty } from './hun
 import { getHunters } from './settings'
 import { readCallsCopy, hasMonthCalls, type CallsRaw } from './calls-copy'
 import { bitrixBatch, type BatchCmd } from './students'
+import { getWeekGroups } from './utils'
 import { readSnapshot } from './snapshots'
 import { getCachedDashboard } from './compute'
-import { getWeekGroups } from './utils'
 import { isDemo } from '@/lib/demo/mode'
-import type { DashData, NbData, NbGroup, NbGender } from './types'
+import type { DashData, NbData, NbFunnel, NbGroup, NbGender } from './types'
 
 type Cell = string | number | boolean
 type Card = { at: number; status: string; id: string }
@@ -346,7 +349,7 @@ export async function computeNewBase(mk: string, today = todayAlmaty()): Promise
     const [, h, n] = parts(k)
     bykey.set(`${h}|${n}`, [...(bykey.get(`${h}|${n}`) ?? []), k])
   }
-  type Ev = { k: string | null; h: string; T: number; c: NbGroup; ph: string[] }
+  type Ev = { k: string | null; h: string; T: number; c: NbGroup }
   let ev: Ev[] = []
   const seenK = new Set<string>()
   const seenN = new Set<string>()
@@ -360,12 +363,12 @@ export async function computeNewBase(mk: string, today = todayAlmaty()): Promise
       const k = cand.filter(x => parts(x)[0] === top).reduce((a, b) => (first.get(b)! < first.get(a)! ? b : a))
       if (seenK.has(k)) continue
       seenK.add(k)
-      ev.push({ k, h, T, c: 'base', ph: [] })
+      ev.push({ k, h, T, c: 'base' })
     } else {
       const nk = `${h}|${phs.size ? [...phs].sort().join(',') : String(r[0]).trim()}`
       if (seenN.has(nk)) continue
       seenN.add(nk)
-      ev.push({ k: null, h, T, c: [...phs].some(p => reason(p, T)[0].startsWith('new')) ? 'new' : 'base', ph: [...phs] })
+      ev.push({ k: null, h, T, c: [...phs].some(p => reason(p, T)[0].startsWith('new')) ? 'new' : 'base' })
     }
   }
 
@@ -394,32 +397,48 @@ export async function computeNewBase(mk: string, today = todayAlmaty()): Promise
   const wi = (ms: number) => weekOf.get(dayOf(ms)) ?? Math.max(0, weeksKept.length - 1)
   const keys = [...first.keys()].filter(k => parts(k)[0] === mk)
   const evm = ev.filter(x => ymOf(x.T) === mk)
+  // первая запись каждого человека — когда бы её ни сделали
+  const bookedAt = new Map<string, number>()
+  for (const x of ev) if (x.k && !bookedAt.has(x.k)) bookedAt.set(x.k, x.T)
+  const quick = [0, 0]
   const dashHunter = new Map((dash?.hunters ?? []).map(h => [h.name.trim(), h]))
   const dayIdx = new Map((dash?.daysIso ?? []).map((d, i) => [d, i]))
 
   const hunters = roster.map(({ name }) => {
     const full = name.trim()
     const h = shortOf.get(full)!
-    const dh = dashHunter.get(full)
-    const recvWeeks = weeksKept.map(w => w.reduce((s, d) => s + (dh?.leads.dayValues[dayIdx.get(d) ?? -1] ?? 0), 0))
-    const group = (c: NbGroup) => {
-      const ks = keys.filter(k => parts(k)[1] === h && cls(k) === c)
-      const es = evm.filter(x => x.h === h && x.c === c)
-      const weeks = weeksKept.map(() => [0, 0, 0] as [number, number, number])
-      for (const k of ks) { const w = weeks[wi(first.get(k)!)]; w[0]++; if (reached.has(k)) w[1]++ }
-      for (const x of es) weeks[wi(x.T)][2]++
-      return { called: ks.length, reached: ks.filter(k => reached.has(k)).length, booked: es.length, weeks }
+    const group = (c: NbGroup): NbFunnel => {
+      const f: NbFunnel = { called: 0, reached: 0, booked: 0, bookedReached: 0, weeks: weeksKept.map(() => [0, 0, 0, 0]) }
+      for (const k of keys) {
+        if (parts(k)[1] !== h || cls(k) !== c) continue
+        const T0 = first.get(k)!
+        const w = f.weeks[wi(T0)]
+        const r = reached.has(k)
+        const T = bookedAt.get(k)
+        f.called++; w[0]++
+        if (r) { f.reached++; w[1]++ }
+        if (T === undefined) continue
+        f.booked++; w[2]++
+        if (r) { f.bookedReached++; w[3]++ }
+        if (c === 'base') { quick[1]++; if (T - T0 < 3 * DAY) quick[0]++ }
+      }
+      return f
     }
+    const dh = dashHunter.get(full)
+    const newEv = evm.filter(x => x.h === h && x.c === 'new')
+    const newBookedWeeks = weeksKept.map(() => 0)
+    for (const x of newEv) newBookedWeeks[wi(x.T)]++
     return {
       name: full,
       short: h,
       gender: gender[full] ?? null,
       recv: dh?.leads.total ?? 0,
-      recvWeeks,
-      appointed: dh?.appointed.total ?? 0,
+      recvWeeks: weeksKept.map(w => w.reduce((s, d) => s + (dh?.leads.dayValues[dayIdx.get(d) ?? -1] ?? 0), 0)),
+      newBooked: newEv.length,
+      newBookedWeeks,
       new: group('new'),
       base: group('base'),
-      nocall: evm.filter(x => x.h === h && !x.k).length,
+      nocall: evm.filter(x => x.h === h && !x.k && x.c === 'base').length,
       remind: { new: remind.get(`${mk}|${h}|new`) ?? 0, base: remind.get(`${mk}|${h}|base`) ?? 0 },
     }
   })
@@ -434,19 +453,6 @@ export async function computeNewBase(mk: string, today = todayAlmaty()): Promise
     agesOut[b] = (agesOut[b] ?? 0) + 1
   }
 
-  // как изменилась бы конверсия новых лидов с границей в 14 дней
-  const cardAtAny = (phs: string[], T: number) =>
-    phs.map(p => cardAt(p, T)).filter((c): c is Card => !!c).sort(cmpCard).pop() ?? null
-  const newKeys = keys.filter(k => cls(k) === 'new')
-  const newEv = evm.filter(x => x.c === 'new')
-  const young = (a: number | null | undefined) => a !== null && a !== undefined && a < 14
-  const k14 = newKeys.filter(k => young(ages.get(k)))
-  const e14 = newEv.filter(x => {
-    if (x.k) return young(ages.get(x.k))
-    const c = cardAtAny(x.ph, x.T)
-    return young(c ? (x.T - c.at) / DAY : null)
-  })
-
   return {
     monthKey: mk,
     computedAt: new Date().toISOString(),
@@ -459,18 +465,15 @@ export async function computeNewBase(mk: string, today = todayAlmaty()): Promise
       return { a, b: live && end > today ? today : end, open }
     }),
     hunters,
-    recvDept: dash?.marketing.summary.totalLeads ?? 0,
     reasons,
     ages: agesOut,
     carry: {
       new: [...carry].filter(([k, c]) => parts(k)[0] === mk && c === 'new').length,
       base: [...carry].filter(([k, c]) => parts(k)[0] === mk && c === 'base').length,
     },
-    prevmonth: evm.filter(x => x.k && parts(x.k)[0] !== mk).length,
-    n14: {
-      cn: [newKeys.length, newKeys.filter(k => reached.has(k)).length, newEv.length],
-      c14: [k14.length, k14.filter(k => reached.has(k)).length, e14.length],
-    },
+    recvDept: dash?.marketing.summary.totalLeads ?? 0,
+    prevmonth: evm.filter(x => x.k && x.c === 'base' && parts(x.k)[0] !== mk).length,
+    quick: [quick[0], quick[1]],
   }
 }
 
@@ -480,7 +483,7 @@ const NB_LIVE_SECONDS = 1800
 export function getNewBase(mk: string): Promise<NbData | null> {
   const live = mk >= todayAlmaty().slice(0, 7)
   const slot = live ? String(Math.floor(Date.now() / 1000 / NB_LIVE_SECONDS)) : ''
-  return unstable_cache(() => computeNewBase(mk), ['crm-hunters-nb', mk, slot], {
+  return unstable_cache(() => computeNewBase(mk), ['crm-hunters-nb2', mk, slot], {
     revalidate: live ? NB_LIVE_SECONDS : 86_400,
     tags: ['crm', `crm-hunters-nb:${mk}`],
   })()
