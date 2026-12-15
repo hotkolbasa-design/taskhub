@@ -602,7 +602,7 @@ function heat(c: Ctx, kind: Kind): string {
     } else if (goal) {
       const [ast, aic] = status(avg / goal)
       const weT = s.weDone.length
-        ? ' ' + t('С отработкой в выходные ({dates}): их цифры прибавлены, делится на будни.', { dates: andList(s.weDone.map(ddmm)) })
+        ? '. ' + t('С отработкой в выходные ({dates}): их цифры прибавлены, делится на будни.', { dates: andList(s.weDone.map(ddmm)) })
         : ''
       cells.push(`<td class="avg" data-tip="${esc(t('{who}: в среднем за {days} — {pct} нормы', { who: h.short, days: nbsp(nd, 'будний день', 'будних дня', 'будних дней'), pct: pct(avg / goal) }) + weT)}">`
         + `<div class="av"><span class="av-m c ${ast}"><span class="av-n">${num}</span><span class="av-s">`
