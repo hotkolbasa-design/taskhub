@@ -475,7 +475,7 @@
 .hv2 .nb .nb-scroll{overflow-x:auto;background:var(--surface);border:1px solid var(--border);border-radius:16px;margin-top:8px}
 .hv2 .nb table.wk{border-collapse:separate;border-spacing:3px;font-variant-numeric:tabular-nums;font-size:13px;padding:8px;table-layout:fixed;width:100%;min-width:calc(var(--n) * 116px + 420px)}
 .hv2 .nb .wk col.cw{width:100px}
-.hv2 .nb .wk col.cr{width:204px}
+.hv2 .nb .wk col.cr{width:224px}
 .hv2 .nb .wk col.ct{width:140px}
 .hv2 .nb .wk thead th{font-weight:500;color:var(--text2);font-size:12px;padding:2px 4px 6px;text-align:center;white-space:nowrap;vertical-align:bottom}
 .hv2 .nb .wk thead th small{display:block;font-size:12px;white-space:normal}
