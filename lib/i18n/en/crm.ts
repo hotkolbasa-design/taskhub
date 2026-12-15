@@ -797,6 +797,11 @@ export const crm: Record<string, string> = {
   '80–99% нормы': '80–99% of target',
   'меньше 80%': 'below 80%',
   'ещё не работал(-а)': 'not started yet',
+  'вых': 'off',
+  '{who}, {date}: выходной': '{who}, {date}: day off',
+  'выходной; если хантер работал — в клетке цифры дня: это отработка, она идёт в «Среднее»': 'day off; if the hunter worked, the cell shows the day’s figures — a make-up day that counts toward the average',
+  'Выходной, отработка: цифры дня идут в «Среднее за будний день», плана на выходной нет.': 'Day off, make-up work: the day’s figures count toward the weekday average; there is no weekend target.',
+  'С отработкой в выходные ({dates}): их цифры прибавлены, делится на будни.': 'Includes weekend make-up ({dates}): added in, divided by weekdays.',
   'неделя ещё не началась': 'the week hasn’t started yet',
   'нет данных из таблицы собеседований': 'no data from the interviews workbook',
   'сбой телефонии, день остаётся в плане': 'telephony outage, the day stays in the plan',
@@ -1069,10 +1074,10 @@ export const crm: Record<string, string> = {
   'Выводов за этот месяц пока нет.': 'No takeaways for this month yet.',
   'Норма спрашивается за каждый прошедший будний день, включая день сбоя телефонии: недобор хантер добирает в другие дни. Черта на полосе — 100% плана.':
     'The target applies to every past weekday, including telephony outage days: the hunter makes up the shortfall on other days. The line on the bar is 100% of target.',
-  'Сколько наборов хантер сделал в каждый будний день против дневной нормы. Наведите на клетку — там разбивка звонков за день.':
-    'How many dials the hunter made each weekday against the daily target. Hover a cell for the day’s call breakdown.',
-  'Сколько минут хантер проговорил с клиентами за будний день, часы:минуты, против дневной нормы.':
-    'How long the hunter talked with clients each weekday, hours:minutes, against the daily target.',
+  'Сколько наборов хантер сделал за каждый день месяца против дневной нормы, выходные тоже. Наведите на клетку — там разбивка звонков за день.':
+    'How many dials the hunter made on each day of the month, weekends included, against the daily target. Hover a cell for the day’s call breakdown.',
+  'Сколько минут хантер проговорил с клиентами за день, часы:минуты, против дневной нормы.':
+    'How long the hunter talked with clients each day, hours:minutes, against the daily target.',
   'Часы с работой по дням': 'Active hours by day',
   'Сколько часов рабочего дня хантер действительно звонил. Норму наборов можно набрать рывком за пару часов — эта таблица показывает, был ли он на линии весь день. Справа от «Среднего», серой плиткой — средний перерыв между звонками.':
     'How many hours of the working day the hunter was actually calling. The dial target can be hit in a burst over a couple of hours — this table shows whether they were on the line all day. The grey tile to the right of “Average” is the average gap between calls.',
@@ -1135,8 +1140,8 @@ export const crm: Record<string, string> = {
     'Dials, talk time and hours run through yesterday, {date}: today is in neither the target nor the actual. Bookings and show-ups are as of now.',
   'Записи и доходимость — на текущий момент, по тем же числам, что таблица собеседований: идущая неделя считается целиком, вместе с записями на её оставшиеся дни. Пока неделя идёт, цвет показывает отставание только за прошедшие дни, а консультации, время которых ещё не наступило, не портят доходимость.':
     'Bookings and show rate are as of now and use the same figures as the interviews workbook: the current week counts in full, including bookings for its remaining days. While the week is in progress, colour shows a lag only over the days already past, and consultations that haven’t taken place yet don’t lower the show rate.',
-  'Наборы, разговор и часы в карточке — по вчерашний день включительно: сегодняшний день не входит ни в план, ни в факт, пока не закончится. Норма — за прошедшие будние дни, с первого рабочего дня человека. Выходные в «За месяц» входят, в норму дня — нет. Сегодняшние цифры — в таблицах по дням.':
-    'Dials, talk time and hours in the card run through yesterday: today is in neither the target nor the actual until it ends. The target covers past weekdays, starting from the person’s first working day. Weekends are included in “For the month” but not in the daily target. Today’s figures are in the daily tables.',
+  'Наборы, разговор и часы в карточке — по вчерашний день включительно: сегодняшний день не входит ни в план, ни в факт, пока не закончится. Норма — за прошедшие будние дни, с первого рабочего дня человека. Работа в выходной — отработка: её цифры прибавляются к будним, а делится всё на число будней; плана на выходные нет. Сегодняшние цифры — в таблицах по дням.':
+    'Dials, talk time and hours in the card run through yesterday: today is in neither the target nor the actual until it ends. The target covers past weekdays, starting from the person’s first working day. Weekend work is a make-up: it is added to the weekdays, and the total is divided by the number of weekdays; there is no weekend target. Today’s figures are in the daily tables.',
   ', за {week} — {plan} ({days} из 5)': ', {plan} for {week} ({days} of 5)',
   '+ Добавить эксперта': '+ Add an expert',
   'Новый хантер появится здесь сам, под таблицей, — после первых звонков или записей. Нажмите «Добавить», затем выше заполните его столбец: нормы, первый рабочий день, оклад, ставку и сетку.':

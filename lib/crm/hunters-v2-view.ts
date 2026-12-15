@@ -178,6 +178,9 @@ type Day = {
   wa: number; waMin: number
 }
 
+/** День с работой: были исходящие по телефонии или звонки по WhatsApp. */
+const workedOn = (x: Day) => !!(x.out || x.wa)
+
 const EMPTY_DAY: Day = {
   out: 0, inAns: 0, self: 0, err: 0, official: 0, real: 0, talks: 0, talks60: 0,
   sec: 0, hr: [], t0: null, t1: null, wa: 0, waMin: 0,
@@ -222,6 +225,7 @@ type Week = {
 
 type Stat = {
   days: number
+  weDone: string[]            // прошедшие выходные с работой: идут в среднее как отработка
   hrsAvg: number; hrsOk: number; brkAvg: number | null
   offAvg: number; realAvg: number; talkAvg: number
   offOk: number; talkOk: number
@@ -270,16 +274,20 @@ function statOf(c: Ctx, h: Omit<Person, 's' | 'ev'>): { s: Stat; ev: string[] } 
   const { p, day } = h
   const ev = c.weekdays.filter(d => d < c.today && h.start <= d && d <= h.end)
   const get = (d: string) => day.get(d) ?? EMPTY_DAY
-  const off = ev.map(d => get(d).official)
-  const real = ev.map(d => get(d).real)
-  const talk = ev.map(d => get(d).sec / 60)
-  const hrs = ev.map(d => hoursOf(p, get(d)))
+  // Выходной, в который человек работал, — отработка: его цифры идут в среднее, делитель остаётся числом будней
+  const we = c.r.days?.filter(d => !c.wdSet.has(d) && d < c.today && h.start <= d && d <= h.end && workedOn(get(d))) ?? []
+  const xd = [...ev, ...we]
+  const off = xd.map(d => get(d).official)
+  const real = xd.map(d => get(d).real)
+  const talk = xd.map(d => get(d).sec / 60)
+  const hrs = xd.map(d => hoursOf(p, get(d)))
   const brks = hrs.map(x => x[1]).filter((x): x is number => x != null)
   const sum = (a: number[]) => a.reduce((x, y) => x + y, 0)
-  const avg = (a: number[]) => (a.length ? sum(a) / a.length : 0)
+  const avg = (a: number[]) => (ev.length ? sum(a) / ev.length : 0)
+  const okN = (a: number[], goal: number | null) => (goal ? Math.min(ev.length, a.filter(x => x >= goal).length) : 0)
   const all = [...day.entries()].filter(([d]) => d >= c.first && d <= c.last)
   const past = all.filter(([d]) => d < c.today)
-  const weekend = (xs: typeof all) => xs.filter(([d, x]) => !c.wdSet.has(d) && (x.out || x.wa)).length
+  const weekend = (xs: typeof all) => xs.filter(([d, x]) => !c.wdSet.has(d) && workedOn(x)).length
 
   const v2h = c.r.v2?.hunters[h.name]
   const weeks: Week[] = c.weeks.map((w, i) => {
@@ -309,13 +317,13 @@ function statOf(c: Ctx, h: Omit<Person, 's' | 'ev'>): { s: Stat; ev: string[] } 
   return {
     ev,
     s: {
-      days: ev.length,
+      days: ev.length, weDone: we,
       hrsAvg: avg(hrs.map(x => x[0])),
-      hrsOk: p.hours ? hrs.filter(x => x[0] >= p.hours!).length : 0,
-      brkAvg: brks.length ? avg(brks) : null,
+      hrsOk: okN(hrs.map(x => x[0]), p.hours),
+      brkAvg: brks.length ? sum(brks) / brks.length : null,
       offAvg: avg(off), realAvg: avg(real), talkAvg: avg(talk),
-      offOk: p.dials ? off.filter(x => x >= p.dials!).length : 0,
-      talkOk: p.talkMin ? talk.filter(x => x >= p.talkMin!).length : 0,
+      offOk: okN(off, p.dials),
+      talkOk: okN(talk, p.talkMin),
       offTotal: sum(all.map(([, x]) => x.official)),
       realTotal: sum(all.map(([, x]) => x.real)),
       talkTotal: sum(all.map(([, x]) => x.sec)) / 60,
@@ -491,10 +499,16 @@ const why = (s: string) => {
 }
 
 function heat(c: Ctx, kind: Kind): string {
-  const cols = c.weekdays
+  // все дни месяца: в выходной хантер бывает на линии — отрабатывает будний день, когда отпрашивался
+  const cols = c.r.days?.length ? c.r.days : c.weekdays
+  const isWe = (d: string) => !c.wdSet.has(d)
+  const inWork = (h: Person, d: string) => h.start <= d && d <= h.end && d <= c.today
+  const busy = new Set(cols.filter(d => isWe(d) && c.hunters.some(h => inWork(h, d) && workedOn(h.day.get(d) ?? EMPTY_DAY))))
+  // выходной, в который никто не работал, — узкий столбец: месяц не растягивается вбок
+  const narrow = (d: string) => isWe(d) && !busy.has(d)
   const th = cols.map(d => {
-    const f = c.fails[d]
-    const cls = [f != null ? 'fail' : '', d === c.today ? 'today' : d > c.today ? 'now' : ''].filter(Boolean).join(' ')
+    const f = isWe(d) ? undefined : c.fails[d]
+    const cls = [f != null ? 'fail' : '', isWe(d) ? 'we' : '', d === c.today ? 'today' : d > c.today ? 'now' : ''].filter(Boolean).join(' ')
     const tip = f != null
       ? ` data-tip="${esc(t('{date} — {why}. День остаётся в плане: недобор хантер добирает в другие дни.', { date: ddmm(d), why: failWhy(f) }))}"`
       : ''
@@ -507,10 +521,14 @@ function heat(c: Ctx, kind: Kind): string {
     const who = esc(h.short)
     const cells = cols.map(d => {
       const x = h.day.get(d) ?? EMPTY_DAY
-      const f = c.fails[d]
+      const we = isWe(d)
+      const f = we ? undefined : c.fails[d]
       const fail = f != null ? ' fail' : ''
       if (d < h.start) return `<td class="c off" data-tip="${esc(t('{who}, {date}: ещё не работал(-а)', { who: h.short, date: ddmm(d) }))}">·</td>`
       if (d > h.end) return `<td class="c off" data-tip="${esc(t('{who}, {date}: уже не работает', { who: h.short, date: ddmm(d) }))}">·</td>`
+      if (we && (d > c.today || !workedOn(x))) {
+        return `<td class="c we" data-tip="${esc(t('{who}, {date}: выходной', { who: h.short, date: ddmm(d) }))}">${t('вых')}</td>`
+      }
       if (d > c.today) return `<td class="c now" data-tip="${esc(t('{who}, {date}: день ещё не наступил', { who: h.short, date: ddmm(d) }))}"></td>`
       const waT = x.wa
         ? ' ' + (x.waMin
@@ -551,6 +569,12 @@ function heat(c: Ctx, kind: Kind): string {
             : t('Звонков не было.'))
       }
       if (f != null) tip += ' ' + t('{why} — день всё равно в плане.', { why: why(f) })
+      if (we) {
+        // плана на выходной нет: зелёным — если вышел полный день, иначе без оценки
+        const st = `${goal && v >= goal ? 'ok' : 'plain'} wed${d === c.today ? ' today' : ''}`
+        tip = t('Выходной, отработка: цифры дня идут в «Среднее за будний день», плана на выходной нет.') + ' ' + tip
+        return `<td class="c ${st}" data-tip="${esc(tip)}">${txt}</td>`
+      }
       let st: string = goal ? status(v / goal)[0] : 'plain'
       if (d === c.today) {
         // день идёт: зелёный — норма уже есть, красным недобор станет только завтра
@@ -577,7 +601,10 @@ function heat(c: Ctx, kind: Kind): string {
         + `<span class="av-s"><span>${t('полных дней')}<br>${t('ещё нет')}</span></span></span></div></td>`)
     } else if (goal) {
       const [ast, aic] = status(avg / goal)
-      cells.push(`<td class="avg" data-tip="${esc(t('{who}: в среднем за {days} — {pct} нормы', { who: h.short, days: nbsp(nd, 'будний день', 'будних дня', 'будних дней'), pct: pct(avg / goal) }))}">`
+      const weT = s.weDone.length
+        ? ' ' + t('С отработкой в выходные ({dates}): их цифры прибавлены, делится на будни.', { dates: andList(s.weDone.map(ddmm)) })
+        : ''
+      cells.push(`<td class="avg" data-tip="${esc(t('{who}: в среднем за {days} — {pct} нормы', { who: h.short, days: nbsp(nd, 'будний день', 'будних дня', 'будних дней'), pct: pct(avg / goal) }) + weT)}">`
         + `<div class="av"><span class="av-m c ${ast}"><span class="av-n">${num}</span><span class="av-s">`
         + `<span class="st ${ast}" aria-hidden="true">${aic}</span><span>${t('норма выполнена')}<br>${inDays(ok, nd)}</span>`
         + `</span></span>${brkT}</div></td>`)
@@ -588,8 +615,9 @@ function heat(c: Ctx, kind: Kind): string {
     const goalTxt = goal == null ? '' : kind === 'dials' ? fmt(goal) : kind === 'talk' ? hm(goal) : t('{n} из {span}', { n: num1(goal), span: p.span })
     return `<tr><th class="who">${who}<small>${goal ? t('норма {goal}', { goal: goalTxt }) : t('без нормы')}</small></th>${cells.join('')}</tr>`
   })
-  const colg = `<colgroup><col class="cw">${'<col>'.repeat(cols.length)}<col class="ca"></colgroup>`
-  return `<div class="scroll"><table class="heat days" style="--n:${cols.length}">${colg}<thead><tr><th class="who"></th>${th.join('')}</tr></thead>`
+  const colg = `<colgroup><col class="cw">${cols.map(d => (narrow(d) ? '<col class="we">' : '<col>')).join('')}<col class="ca"></colgroup>`
+  const nn = cols.filter(narrow).length
+  return `<div class="scroll"><table class="heat days" style="--n:${cols.length - nn * 0.25}">${colg}<thead><tr><th class="who"></th>${th.join('')}</tr></thead>`
     + `<tbody>${body.join('')}</tbody></table></div>`
 }
 
@@ -610,6 +638,7 @@ function heatLegend(c: Ctx, kind: Kind): string {
   const items: [St, string, string][] = [['ok', '✓', t('норма выполнена')], ['warn', '!', t('80–99% нормы')], ['bad', '✕', t('меньше 80%')]]
   let lg = items.map(([k, i, x]) => `<span><span class="sw ${k}"><span class="st ${k}">${i}</span></span>${x}</span>`).join('')
   lg += `<span><span class="sw off">·</span>${t('ещё не работал(-а)')}</span>`
+  lg += `<span><span class="sw we">${t('вых')}</span>${t('выходной; если хантер работал — в клетке цифры дня: это отработка, она идёт в «Среднее»')}</span>`
   lg += `<span><span class="sw fail"></span>${t('сбой телефонии, день остаётся в плане')}</span>`
   if (c.wdSet.has(c.today)) lg += `<span><span class="sw today"></span>${t('сегодня, на текущий момент; в «Среднее» войдёт завтра')}</span>`
   const s0 = c.hunters[0]?.s
@@ -1492,7 +1521,7 @@ function method(c: Ctx): string {
   const items = [
     t('Звонки — записи телефонии из таблицы звонков; записи, пришедшие и предоплаты — «Итоги» таблицы собеседований, раздел «По хантерам»{zap}.', { zap: zapli }),
     t('Набор — исходящий звонок или принятый входящий, из которых вычтены сброшенные самим сотрудником до ответа, плюс звонки по WhatsApp. Вторая цифра в клетке — сколько из них дошли до телефона клиента: без звонков, оборванных ошибкой связи, кодом оператора или запретом.'),
-    t('Наборы, разговор и часы в карточке — по вчерашний день включительно: сегодняшний день не входит ни в план, ни в факт, пока не закончится. Норма — за прошедшие будние дни, с первого рабочего дня человека. Выходные в «За месяц» входят, в норму дня — нет. Сегодняшние цифры — в таблицах по дням.'),
+    t('Наборы, разговор и часы в карточке — по вчерашний день включительно: сегодняшний день не входит ни в план, ни в факт, пока не закончится. Норма — за прошедшие будние дни, с первого рабочего дня человека. Работа в выходной — отработка: её цифры прибавляются к будним, а делится всё на число будней; плана на выходные нет. Сегодняшние цифры — в таблицах по дням.'),
     t('День сбоя телефонии остаётся в плане и в оценке: недобор хантер добирает в другие дни. В этом месяце: {list}.', { list: fails || t('нет') }),
     t('Записи и доходимость — на текущий момент, по тем же числам, что таблица собеседований: идущая неделя считается целиком, вместе с записями на её оставшиеся дни. Пока неделя идёт, цвет показывает отставание только за прошедшие дни, а консультации, время которых ещё не наступило, не портят доходимость.'),
     t('Неделя записей — по дате консультации, с понедельника по субботу, как в «Итогах». Первая неделя новенького урезает план по дням с выхода.'),
@@ -1870,8 +1899,8 @@ export function renderHunters2(report: HunterReport, today: string, nb?: NbData 
     + `<section><h2>${t('План и факт за месяц')}</h2><p class="lead">${c.today > c.last || c.today <= c.first ? ''
       : `${t('Наборы, разговор и часы — по вчерашний день, {date}: сегодня не входит ни в план, ни в факт. Записи и пришедшие — на текущий момент.', { date: ddmm(addDays(c.today, -1)) })} `}${t('Норма спрашивается за каждый прошедший будний день, включая день сбоя телефонии: недобор хантер добирает в другие дни. Черта на полосе — 100% плана.')}</p>`
     + (has ? `<div class="cards pf">${c.hunters.map(h => card(c, h)).join('')}</div>` : none) + '</section>'
-    + heatSec(t('Наборы по дням'), t('Сколько наборов хантер сделал в каждый будний день против дневной нормы. Наведите на клетку — там разбивка звонков за день.'), 'dials')
-    + heatSec(t('Время разговора по дням'), t('Сколько минут хантер проговорил с клиентами за будний день, часы:минуты, против дневной нормы.'), 'talk')
+    + heatSec(t('Наборы по дням'), t('Сколько наборов хантер сделал за каждый день месяца против дневной нормы, выходные тоже. Наведите на клетку — там разбивка звонков за день.'), 'dials')
+    + heatSec(t('Время разговора по дням'), t('Сколько минут хантер проговорил с клиентами за день, часы:минуты, против дневной нормы.'), 'talk')
     + heatSec(t('Часы с работой по дням'), t('Сколько часов рабочего дня хантер действительно звонил. Норму наборов можно набрать рывком за пару часов — эта таблица показывает, был ли он на линии весь день. Справа от «Среднего», серой плиткой — средний перерыв между звонками.'), 'hours')
     + `<section><h2>${t('Записи на консультацию по неделям')}</h2><p class="lead">${t('Верхняя строка — сколько родителей хантер записал на консультацию против недельного плана. Нижняя — доходимость: какая часть записанных пришла. Неделя считается по дате консультации, с понедельника по субботу; неделя на стыке месяцев — только дни этого месяца, план по ним урезан.')}</p>`
     + (has && c.weeks.length ? weeksTable(c) : `<p class="empty">${has ? t('Недель записей за этот месяц нет: таблица собеседований не ответила.') : t('В составе этого месяца нет хантеров.')}</p>`) + '</section>'
