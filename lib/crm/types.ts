@@ -415,7 +415,8 @@ export type HvGrid = { id: string; name: string; steps: { from: number | null; s
 
 /** Настройки раздела в ячейке K10 листа «МаркетингРасходы». */
 export type HvConfig = {
-  months: Record<string, { people?: Record<string, HvPersonCfg>; grids?: HvGrid[] }>
+  months: Record<string, { people?: Record<string, HvPersonCfg>; grids?: HvGrid[]
+    holidays?: Record<string, string> }>   // праздники месяца: дата → название; ставят руководители, сами не вычитаются
   dates: Record<string, { start?: string | null; end?: string | null }>   // первый и последний рабочий день
   links: Record<string, string>      // сотрудник CRM → id профиля TaskHub; '' — связь снята руками
   viewers: string[] | null           // кто видит нормы и заработок всех; null — руководители (админы)

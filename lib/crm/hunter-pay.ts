@@ -1,5 +1,5 @@
 import type { HunterCard, HunterPay, HunterPayResult, HunterRoles } from './types'
-import { isWorkday } from '@/lib/utils/work-calendar'
+import { isWorkday, type Holidays } from '@/lib/utils/work-calendar'
 
 // Ставки по умолчанию — нули: условия оплаты задаются в разделе и живут в таблице,
 // в коде их держать нельзя (репозиторий открытый)
@@ -19,12 +19,12 @@ type PayBase = Pick<HunterCard,
   | 'talkTotalMin' | 'wa' | 'norm' | 'days'>
 
 /**
- * Норма разговора за месяц для оклада: минуты в рабочий день × все рабочие дни месяца по
- * производственному календарю (праздник не рабочий день и норму не увеличивает).
+ * Норма разговора за месяц для оклада: минуты в рабочий день × все рабочие дни месяца
+ * (праздник, отмеченный руководителями в настройках месяца, не рабочий день и норму не увеличивает).
  * Новенькому так же, без поправки на дату выхода, и дни вне оценки не вычитаются.
  */
-export function talkNormMonth(card: Pick<HunterCard, 'norm' | 'days'>): number {
-  return card.norm.talkMin * card.days.filter(d => isWorkday(d.date)).length
+export function talkNormMonth(card: Pick<HunterCard, 'norm' | 'days'>, hol?: Holidays): number {
+  return card.norm.talkMin * card.days.filter(d => isWorkday(d.date, hol)).length
 }
 
 /**
@@ -34,11 +34,11 @@ export function talkNormMonth(card: Pick<HunterCard, 'norm' | 'days'>): number {
  * Оклад — пропорционально разговору: MIN(оклад, оклад × факт ÷ норма). Факт — телефония
  * и WhatsApp за весь месяц, выходные тоже; норма — talkNormMonth.
  */
-export function computePay(card: PayBase, pay: HunterPay): HunterPayResult {
+export function computePay(card: PayBase, pay: HunterPay, hol?: Holidays): HunterPayResult {
   const dials = pay.dialSource === 'real' ? card.realTotal : card.officialTotal
   const normDays = pay.dialSource === 'real' ? card.realOk : card.officialOk
   const talkFact = card.talkTotalMin + (card.wa?.minutes ?? 0)
-  const talkNorm = talkNormMonth(card)
+  const talkNorm = talkNormMonth(card, hol)
   const byTalk = (card.days[0]?.date ?? '') >= TALK_BASE_FROM && talkNorm > 0
   const baseShare = byTalk ? Math.min(1, talkFact / talkNorm) : 1
   const r: HunterPayResult = {

@@ -4,7 +4,7 @@
 import type { HunterCard, HunterReport, HvExpert, HvGrid, HvLink, HvPersonCfg, NbData, NbFunnel, NbGender, NbGroup, NbHunter } from './types'
 import { HV_DEFAULT, expertsOf, normFallback, resolveGrids, resolvePerson, worksInMonth } from './hunters-v2-cfg'
 import { LOCALE, numericDate, plural, t } from '@/lib/i18n'
-import { dayOff, workOn } from '@/lib/utils/work-calendar'
+import { isWorkday, rkHolidays, type Holidays } from '@/lib/utils/work-calendar'
 
 // ── форматирование ────────────────────────────────────────────────────────────────
 
@@ -263,6 +263,7 @@ type Ctx = {
   r: HunterReport
   first: string; last: string; today: string
   weekdays: string[]; wdSet: Set<string>
+  hol: Holidays                         // праздники месяца из настроек: дата → название
   fails: Record<string, string>
   mk: string; mon: string
   mgr: boolean
@@ -272,16 +273,13 @@ type Ctx = {
   weeks: { from: string; to: string }[]
 }
 
-/** Праздники среди дней — только те, что отчёт месяца не считал рабочими: у снимков, снятых до календаря, их нет. */
-const holidaysIn = (c: Ctx, days: string[]) => days.filter(d => !c.wdSet.has(d) && dayOff(d) != null)
+/** Праздники среди дней: будни, которые руководители отметили праздником в настройках месяца. */
+const holidaysIn = (c: Ctx, days: string[]) => days.filter(d => d in c.hol && !c.wdSet.has(d))
 
-/** «16.12 — День Независимости»; у перенесённого выходного — с какого праздника. */
-function holText(d: string): string {
-  const o = dayOff(d)
-  if (!o) return ddmm(d)
-  return o.from
-    ? t('{date} — перенесённый выходной: {name} {from} пришёлся на выходной', { date: ddmm(d), name: t(o.name), from: ddmm(o.from) })
-    : t('{date} — {name}', { date: ddmm(d), name: t(o.name) })
+/** «16.12 — День Независимости»; праздник без названия — одна дата. */
+function holText(c: Ctx, d: string): string {
+  const n = c.hol[d]
+  return n ? t('{date} — {name}', { date: ddmm(d), name: t(n) }) : ddmm(d)
 }
 
 function statOf(c: Ctx, h: Omit<Person, 's' | 'ev'>): { s: Stat; ev: string[] } {
@@ -376,11 +374,13 @@ function buildCtx(r: HunterReport, today: string): Ctx {
   const days = r.days ?? []
   const first = days[0] ?? `${r.monthKey}-01`
   const last = days[days.length - 1] ?? first
-  const weekdays = r.weekdays ?? []
   const mk = r.monthKey
+  // рабочие дни — из праздников в настройках: после правки страница пересчитывается сразу, не дожидаясь отчёта
+  const hol = r.cfg?.months[mk]?.holidays ?? {}
+  const weekdays = days.length && r.cfg ? days.filter(d => isWorkday(d, hol)) : r.weekdays ?? []
   const m = Number(mk.slice(5, 7))
   const c: Ctx = {
-    r, first, last, today, weekdays, wdSet: new Set(weekdays),
+    r, first, last, today, weekdays, wdSet: new Set(weekdays), hol,
     fails: Object.fromEntries(Object.entries(r.exceptDays ?? {}).filter(([d]) => d >= first && d <= last)),
     mk, mon: t(MONTHS[m - 1] ?? ''),
     mgr: !!r.access?.mgr,
@@ -531,16 +531,13 @@ function heat(c: Ctx, kind: Kind): string {
   const th = cols.map(d => {
     const f = isWe(d) ? undefined : c.fails[d]
     const hol = hols.has(d)
-    const wk = isWe(d) ? null : workOn(d)
     const cls = [f != null ? 'fail' : '', isWe(d) ? 'we' : '', d === c.today ? 'today' : d > c.today ? 'now' : ''].filter(Boolean).join(' ')
     const tip = f != null
       ? ` data-tip="${esc(t('{date} — {why}. День остаётся в плане: недобор хантер добирает в другие дни.', { date: ddmm(d), why: failWhy(f) }))}"`
       : hol
-        ? ` data-tip="${esc(holText(d) + '. ' + t('Праздник — нерабочий день по производственному календарю: в план и норму оклада не входит. Работа в этот день — отработка.'))}"`
-        : wk
-          ? ` data-tip="${esc(t('{date} — рабочий день по переносу: отрабатывается {from}. В плане, как будний.', { date: ddmm(d), from: ddmm(wk) }))}"`
-          : ''
-    const em = f != null ? `<em>${t('сбой')}</em>` : hol ? `<em class="hol">${t('праздник')}</em>` : wk ? `<em class="hol">${t('рабочий')}</em>` : ''
+        ? ` data-tip="${esc(holText(c, d) + '. ' + t('Праздник: руководитель отметил его в нормах месяца. Нерабочий день, в план и норму оклада не входит. Работа в этот день — отработка.'))}"`
+        : ''
+    const em = f != null ? `<em>${t('сбой')}</em>` : hol ? `<em class="hol">${t('праздник')}</em>` : ''
     return `<th class="${cls}"${tip}>${em}${t(WD[wday(d)])}<br>${dd(d)}</th>`
   })
   th.push(`<th class="avgh">${t('Среднее')}<br>${t('за будний день')}</th>`)
@@ -556,7 +553,7 @@ function heat(c: Ctx, kind: Kind): string {
       if (d < h.start) return `<td class="c off" data-tip="${esc(t('{who}, {date}: ещё не работал(-а)', { who: h.short, date: ddmm(d) }))}">·</td>`
       if (d > h.end) return `<td class="c off" data-tip="${esc(t('{who}, {date}: уже не работает', { who: h.short, date: ddmm(d) }))}">·</td>`
       if (we && (d > c.today || !workedOn(x))) {
-        const tip = hols.has(d) ? t('{who}, {date}: праздник, нерабочий день', { who: h.short, date: holText(d) }) : t('{who}, {date}: выходной', { who: h.short, date: ddmm(d) })
+        const tip = hols.has(d) ? t('{who}, {date}: праздник, нерабочий день', { who: h.short, date: holText(c, d) }) : t('{who}, {date}: выходной', { who: h.short, date: ddmm(d) })
         return `<td class="c we" data-tip="${esc(tip)}">${t('вых')}</td>`
       }
       if (d > c.today) return `<td class="c now" data-tip="${esc(t('{who}, {date}: день ещё не наступил', { who: h.short, date: ddmm(d) }))}"></td>`
@@ -673,7 +670,7 @@ function heatLegend(c: Ctx, kind: Kind): string {
   lg += `<span><span class="sw we">${t('вых')}</span>${t('выходной; если хантер работал — в клетке цифры дня: это отработка, она идёт в «Среднее»')}</span>`
   const mh = holidaysIn(c, c.r.days ?? [])
   if (mh.length) {
-    lg += `<span><span class="sw we hol">${t('праздник')}</span>${t('{list}: нерабочий день по производственному календарю, в план и норму оклада не входит; работа в этот день — отработка', { list: mh.map(holText).join('; ') })}</span>`
+    lg += `<span><span class="sw we hol">${t('праздник')}</span>${t('{list}: праздник — его отмечает руководитель в нормах месяца; нерабочий день, в план и норму оклада не входит; работа в этот день — отработка', { list: mh.map(d => holText(c, d)).join('; ') })}</span>`
   }
   lg += `<span><span class="sw fail"></span>${t('сбой телефонии, день остаётся в плане')}</span>`
   if (c.wdSet.has(c.today)) lg += `<span><span class="sw today"></span>${t('сегодня, на текущий момент; в «Среднее» войдёт завтра')}</span>`
@@ -1408,7 +1405,29 @@ function norms(c: Ctx): string {
   return `<section id="normy"><h2>${t('Нормы и условия оплаты')}</h2>${vis}`
     + `<p class="lead">${t('Все планы и ставки задаются здесь, по каждому человеку. По ним окрашиваются клетки страницы и считается заработок. Пустое поле — норма не задана: по ней ничего не окрашивается и не начисляется. Группу строк можно свернуть щелчком по её названию.')}</p>`
     + `<p class="lead"><b>${t('Нормы задаются на месяц.')}</b> ${t('Поменяли посреди месяца — новая норма действует на весь этот месяц: клетки, недели и оклад пересчитываются. Прошлые месяцы остаются по своим нормам. Следующий месяц начинается с норм последнего, пока их не поменяют.')}</p>`
-    + table + gridH + rosterBlock(c) + expertsBlock(c) + '</section>'
+    + holBlock(c) + table + gridH + rosterBlock(c) + expertsBlock(c) + '</section>'
+}
+
+/**
+ * Праздники месяца ставят руководители сами: календарь РК только подсказывает, что добавить.
+ * Отмеченный будний день — нерабочий: он уходит из нормы оклада, планов недели и месяца.
+ */
+function holBlock(c: Ctx): string {
+  const days = new Set(c.r.days ?? [])
+  const set = Object.keys(c.hol).filter(d => days.has(d)).sort()
+  const chips = set.map(d => `<span class="chip hol-c">${esc(holText(c, d))}<button type="button" class="hol-x" data-hol-del="${d}" `
+    + `aria-label="${esc(t('Убрать праздник {date}', { date: ddmm(d) }))}">×</button></span>`)
+  const sug = rkHolidays(c.mk).filter(o => !(o.date in c.hol))
+  const sugB = sug.map(o => `<button type="button" class="btn sm hol-sug" data-hol-add="${o.date}" data-hol-name="${esc(o.name)}"`
+    + (o.from ? ` title="${esc(t('Перенесённый выходной: {name} {from} пришёлся на выходной', { name: t(o.name), from: ddmm(o.from) }))}"` : '')
+    + `>${esc(t('+ {date} {name}', { date: ddmm(o.date), name: t(o.name) }))}</button>`)
+  return `<div id="hol" class="holbar">`
+    + `<div class="visbar"><span>${t('Праздники месяца:')}</span><span id="hol-list" class="nw">`
+    + (chips.length ? chips.join(' ') : `<span class="chip none">${t('не отмечены')}</span>`) + '</span>'
+    + `<span class="hol-n">${t('Праздник — нерабочий день: в норму оклада и планы не входит. Рабочих дней в месяце — {n}.', { n: c.weekdays.length })}</span></div>`
+    + `<div class="visbar">${sug.length ? `<span>${t('По календарю РК:')}</span>${sugB.join('')}` : ''}`
+    + `<button type="button" class="btn sm" id="hol-other" aria-haspopup="dialog" aria-expanded="false">${t('+ Другой день')}</button></div>`
+    + '</div>'
 }
 
 // ── заработок за месяц: оклад от разговора, ставка за пришедших, сетка недели ──────
@@ -1578,7 +1597,7 @@ function method(c: Ctx): string {
     t('Записи и доходимость — на текущий момент, по тем же числам, что таблица собеседований: идущая неделя считается целиком, вместе с записями на её оставшиеся дни. Пока неделя идёт, цвет показывает отставание только за прошедшие дни, а консультации, время которых ещё не наступило, не портят доходимость.'),
     t('Неделя записей — по дате консультации, с понедельника по субботу, как в «Итогах». Первая неделя новенького урезает план по дням с выхода.'),
     t('Звонки по WhatsApp телефония не видит, их вносят руками. Они идут в факт: в наборы, в разговоры и в их минуты. Время звонка у них не записывается, поэтому в часы с работой и в перерыв они не попадают. Строка листа месяца «Наборы без сброса» WhatsApp не включает, поэтому наборы на странице больше неё. В этом месяце: {list}.', { list: wa || t('нет') }),
-    t('Заработок — оклад, умноженный на долю нормы разговора за месяц (не больше 100%; разговор вместе с WhatsApp), плюс ставка за каждого, кто пришёл на консультацию по записи хантера, плюс бонус по сетке за каждую неделю. Норма месяца — дневная норма, умноженная на все рабочие дни месяца по производственному календарю (праздники и перенесённые выходные не входят), и у новенького тоже. В заработок за месяц идут только его дни: неделя на стыке месяцев делится по границе месяца. Наборы в карточке — план и факт работы, на сумму не влияют.'),
+    t('Заработок — оклад, умноженный на долю нормы разговора за месяц (не больше 100%; разговор вместе с WhatsApp), плюс ставка за каждого, кто пришёл на консультацию по записи хантера, плюс бонус по сетке за каждую неделю. Норма месяца — дневная норма, умноженная на все рабочие дни месяца: будни без праздников, отмеченных в нормах месяца, и у новенького тоже. В заработок за месяц идут только его дни: неделя на стыке месяцев делится по границе месяца. Наборы в карточке — план и факт работы, на сумму не влияют.'),
     t('Оклад сверяется с листом месяца таблицы звонков (блок «План и факт», строка «К выплате» — там только оклад). Формула та же, разговор — исходящие, принятые входящие и WhatsApp, как там. Если суммы разойдутся, руководитель видит в карточке обе и причину: другой разговор, другой оклад или другая норма.'),
     t('Час с работой — {rule}: исходящих без сброса и принятых входящих. Перерыв — время от первого звонка до последнего, делённое на число промежутков между исходящими; за неделю и месяц — среднее по дням. Так считает лист месяца.', { rule: hourRule }),
   ]

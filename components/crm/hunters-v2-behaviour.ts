@@ -6,6 +6,7 @@ import type { Hunter, HunterReport, HvGrid, HvPersonCfg } from '@/lib/crm/types'
 import type { HvPatch } from '@/lib/crm/hunters-v2'
 import { barWidth, esc, fmt, gridCardHtml, gridRowHtml, hm, mark, renderHunters2, status } from '@/lib/crm/hunters-v2-view'
 import { plural, t } from '@/lib/i18n'
+import { rkName } from '@/lib/utils/work-calendar'
 
 export type Hv2Ctx = {
   report: HunterReport
@@ -604,10 +605,45 @@ export function attachHunters2(root: HTMLElement, ctx: Hv2Ctx): () => void {
     b.focus()
   })
 
+  // праздники месяца: подсказка календаря РК — одной кнопкой, любой другой будний день — календарём месяца
+  const mk = r.monthKey
+  const hol = r.cfg?.months[mk]?.holidays ?? {}
+  const saveHol = (d: string, name: string | null, busy?: HTMLElement) =>
+    commit('cfg', { patch: { holidays: { [d]: name } }, fks: [], busy })
+  const holHtml = () => {
+    const y = Number(mk.slice(0, 4))
+    const m = Number(mk.slice(5, 7)) - 1
+    const sd = (new Date(y, m, 1).getDay() + 6) % 7
+    const n = new Date(y, m + 1, 0).getDate()
+    let h = `<div class="cal hol-cal" role="dialog" aria-label="${esc(t('Отметить праздник'))}">`
+      + `<input class="ni hol-name" type="text" maxlength="80" placeholder="${esc(t('Название, если нужно'))}" aria-label="${esc(t('Название праздника'))}">`
+      + `<div class="cal-h"><b>${esc(t(MN[m]))} ${y}</b></div><div class="cal-g">`
+    for (const w of WD) h += `<span class="cal-w">${esc(t(w))}</span>`
+    for (let i = 0; i < sd; i++) h += '<span></span>'
+    for (let k = 1; k <= n; k++) {
+      const s = `${mk}-${String(k).padStart(2, '0')}`
+      const on = s in hol
+      h += `<button type="button" class="cal-d" data-hd="${s}" aria-pressed="${on}"${(sd + k - 1) % 7 >= 5 ? ' disabled' : ''} `
+        + `aria-label="${k} ${esc(t(MG[m]))} ${y}${on ? esc(` — ${t('праздник')}`) : ''}">${k}</button>`
+    }
+    return `${h}</div><p class="hol-f">${esc(t('Нажмите на будний день — он станет праздником, ещё раз — снова рабочим.'))}</p></div>`
+  }
+  const openHol = (b: HTMLElement) => open(b, holHtml(), ev => {
+    if (ev.type !== 'click') return
+    const tb = tgt(ev)?.closest<HTMLButtonElement>('button[data-hd]')
+    if (!tb || tb.disabled) return
+    const d = tb.dataset.hd ?? ''
+    const typed = popEl()?.querySelector<HTMLInputElement>('.hol-name')?.value.trim() ?? ''
+    close()
+    b.focus()
+    saveHol(d, d in hol ? null : typed || rkName(d) || '', b)
+  })
+
   const keyOf = (b: HTMLElement) => b.dataset.fk ?? (b.id ? `#${b.id}` : '')
   const openFor = (b: HTMLElement) => {
     if (b.classList.contains('acc')) openAcc(b)
     else if (b.id === 'vis-edit') openVis(b)
+    else if (b.id === 'hol-other') openHol(b)
     else if (b.classList.contains('gsel')) openGsel(b)
     else if (b.dataset.pick === 'date') openDate(b)
     else if (b.classList.contains('pk')) openTime(b)
@@ -844,7 +880,13 @@ export function attachHunters2(root: HTMLElement, ctx: Hv2Ctx): () => void {
       }
       const seg = el.closest<HTMLElement>('.segc[data-pay="bunit"] button')
       if (seg) { bunit(seg); return }
-      const pb = el.closest<HTMLElement>('.acc, #vis-edit, .gsel, .pk')
+      const hb = el.closest<HTMLButtonElement>('[data-hol-add], [data-hol-del]')
+      if (hb) {
+        const add = hb.dataset.holAdd
+        if (!hb.disabled) saveHol(add ?? hb.dataset.holDel ?? '', add ? hb.dataset.holName ?? '' : null, hb)
+        return
+      }
+      const pb = el.closest<HTMLElement>('.acc, #vis-edit, #hol-other, .gsel, .pk')
       if (pb) { if (!(pb as HTMLButtonElement).disabled) openFor(pb); return }
 
       if (el.closest('#grid-new')) {

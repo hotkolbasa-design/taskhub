@@ -122,8 +122,8 @@ export function HuntersV2({ monthKey }: { monthKey: string }) {
       rememberFocus()
       setReport(r => (r && out.cfg ? { ...r, cfg: out.cfg } : r))
       // связь с аккаунтом и список «кто видит» меняют права и подписи связей — их считает сервер,
-      // поэтому отчёт перечитывается без спиннера
-      if (patch.links || patch.viewers || patch.experts) {
+      // праздники — оплату в отчёте; поэтому отчёт перечитывается без спиннера
+      if (patch.links || patch.viewers || patch.experts || patch.holidays) {
         fetchReport(monthKey, false).then(fresh => { rememberFocus(); setReport(fresh) }).catch(() => {})
       }
       return true

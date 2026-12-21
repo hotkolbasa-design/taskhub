@@ -254,7 +254,7 @@ export async function POST(req: NextRequest) {
       const patch = body as HvPatch & { action: string }
       const cfg = await patchHunterConfig({
         month: patch.month, people: patch.people, grids: patch.grids,
-        dates: patch.dates, links: patch.links, viewers: patch.viewers, experts: patch.experts,
+        dates: patch.dates, links: patch.links, viewers: patch.viewers, experts: patch.experts, holidays: patch.holidays,
       })
       if (patch.month) revalidateTag(`crm-hunters:${patch.month}`, 'max')
       return NextResponse.json({ ok: true, cfg })

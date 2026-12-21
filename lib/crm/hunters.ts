@@ -1,5 +1,5 @@
 import { sheetValuesFrom } from './sheets'
-import { getHunters, getHunterSettings, getHunterNotes, getHunterNorms, saveHunterNorms, type StoredNorms } from './settings'
+import { getHunters, getHunterSettings, getHunterNotes, getHunterNorms, saveHunterNorms, getHunterConfig, type StoredNorms } from './settings'
 import { isDemoReadOnly } from '@/lib/demo/read-only'
 import { computePay, DEFAULT_PAY } from './hunter-pay'
 import { readSnapshot, writeSnapshot } from './snapshots'
@@ -268,19 +268,22 @@ async function readCallsLive(withUsers = false): Promise<CallsRaw> {
 export async function computeHunters(monthKey: string, raw?: CallsRaw): Promise<HunterReport> {
   const today = todayAlmaty()
   const days = monthDays(monthKey)
-  const weekdays = days.filter(isWorkday)   // производственный календарь РК: без праздников
 
   const hunterList = await getHunters()
   const names = new Set(hunterList.map(h => h.name))
 
-  const [src, norms, itogi, payments, settings, notes] = await Promise.all([
+  const [src, norms, itogi, payments, settings, notes, cfg] = await Promise.all([
     raw ?? readCallsLive(),
     readNorms(monthKey),
     readItogi(monthKey),
     readPayments(monthKey),
     getHunterSettings(),
     getHunterNotes(),
+    getHunterConfig(),
   ])
+  // праздники месяца ставят руководители в настройках раздела; без них рабочие — все будни
+  const hol = cfg.months[monthKey]?.holidays ?? {}
+  const weekdays = days.filter(d => isWorkday(d, hol))
   const calls = src.calls
   const wa = parseWhatsapp(src.wa, monthKey)
 
@@ -385,7 +388,7 @@ export async function computeHunters(monthKey: string, raw?: CallsRaw): Promise<
       }
       const w = waDays[date]
       if (w) Object.assign(base, { waN: w.n, waMin: w.min, waTalks: w.talks, waTalks60: w.talks60 })
-      base.evaluable = isWorkday(date) && date < today && !(date in norms.except)
+      base.evaluable = isWorkday(date, hol) && date < today && !(date in norms.except)
         && (!norm.firstDay || date >= norm.firstDay)
       return base
     })
@@ -402,7 +405,7 @@ export async function computeHunters(monthKey: string, raw?: CallsRaw): Promise<
         if (iso > w.to) break
         weekDays.push(iso)
       }
-      const inMonth = weekDays.filter(d => d.startsWith(monthKey) && isWorkday(d))
+      const inMonth = weekDays.filter(d => d.startsWith(monthKey) && isWorkday(d, hol))
       const worked = inMonth.filter(d => !norm.firstDay || d >= norm.firstDay)
       const roles = settings[h.name]?.roles
       const perWeek = roles?.bookDay ? roles.bookDay * 5 : (roles?.bookWeek ?? 0)
@@ -432,7 +435,7 @@ export async function computeHunters(monthKey: string, raw?: CallsRaw): Promise<
       officialTotal: sum(d => d.official), realTotal: sum(d => d.real),
       talkTotalMin: talkSecTotal / 60,
       talksTotal: sum(d => d.talks), talks60Total: sum(d => d.talks60),
-      weekendDays: dayStats.filter(d => !isWorkday(d.date) && d.out > 0).length,
+      weekendDays: dayStats.filter(d => !isWorkday(d.date, hol) && d.out > 0).length,
       groups: groups.get(h.name) ?? { talk: 0, self: 0, err: 0, miss: 0 },
       errNums: errNums.size,
       errTop: errNums.size ? Math.max(...errNums.values()) : 0,
@@ -447,7 +450,7 @@ export async function computeHunters(monthKey: string, raw?: CallsRaw): Promise<
       expertName: itogi.experts.includes(short) ? short : null,
     }
     const pay = settings[h.name]?.pay ?? DEFAULT_PAY
-    return { ...card, pay: computePay(card, pay) }
+    return { ...card, pay: computePay(card, pay, hol) }
   })
 
   // Эксперты — чтобы хантера, который сам проводит консультации, было с кем сравнить
@@ -567,7 +570,9 @@ export async function freezeHunterMonth(
  * (звонки, записи, проведённые, предоплаты) при этом остаётся тем, что в снимке.
  */
 async function withLiveSettings(report: HunterReport): Promise<HunterReport> {
-  const [settings, notes, roster] = await Promise.all([getHunterSettings(), getHunterNotes(), getHunters()])
+  const [settings, notes, roster, cfg] = await Promise.all([getHunterSettings(), getHunterNotes(), getHunters(), getHunterConfig()])
+  // праздник могут отметить и после закрытия месяца: рабочие дни снимка пересчитываются по настройке
+  const hol = cfg.months[report.monthKey]?.holidays ?? {}
   const inRoster = new Set(roster.map(h => h.name))
   // Снимки, снятые до появления проведённых по неделям, этих чисел не содержат. «Итоги»
   // собеседований не архивируются, поэтому недостающее берётся оттуда, а снимок не трогается
@@ -592,12 +597,13 @@ async function withLiveSettings(report: HunterReport): Promise<HunterReport> {
       ...h, weeks,
       bookPlan: weeks.filter(w => w.done && w.plan !== null).reduce((sum, w) => sum + (w.plan ?? 0), 0),
     }
-    return { ...card, pay: computePay(card, live.pay) }
+    return { ...card, pay: computePay(card, live.pay, hol) }
   })
   // Состав — тоже настройка: добавили человека в список, и предложение «его нет в разделе»
   // должно пропасть, даже пока снимок не пересобран
   return {
     ...report, hunters, settings, roster,
+    weekdays: (report.days ?? []).filter(d => isWorkday(d, hol)),
     candidates: (report.candidates ?? []).filter(c => !inRoster.has(c.name)),
     note: notes[report.monthKey] ?? report.note,
   }

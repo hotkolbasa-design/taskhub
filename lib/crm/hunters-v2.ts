@@ -344,7 +344,7 @@ export async function withAccess(report: HunterReport, userId: string): Promise<
       for (const k of exp ? MONEY : [...MONEY, ...CONSULT]) delete copy[k]
       ppl[name] = copy
     }
-    months[mk] = { people: ppl, grids: m.grids }
+    months[mk] = { people: ppl, grids: m.grids, holidays: m.holidays }
   }
   for (const m of Object.values(months)) {
     if (m.grids) m.grids = m.grids.filter((g: HvGrid) => myGrids.has(g.id))
@@ -382,6 +382,7 @@ export type HvPatch = {
   links?: Record<string, string | null>      // null — вернуть автоподбор
   viewers?: string[]
   experts?: Record<string, string | null>    // имя → месяц, с которого показывать; null — убрать
+  holidays?: Record<string, string | null>   // праздники месяца: дата → название; null — убрать
 }
 
 /** Правка настроек: читается свежая копия, меняются только присланные поля. */
@@ -394,6 +395,15 @@ export async function patchHunterConfig(patch: HvPatch): Promise<HvConfig> {
       for (const [name, fields] of Object.entries(patch.people)) m.people[name] = { ...(m.people[name] ?? {}), ...fields }
     }
     if (patch.grids) m.grids = patch.grids
+  }
+  if (patch.month && patch.holidays) {
+    const m = (cfg.months[patch.month] ??= {})
+    const hol = (m.holidays ??= {})
+    for (const [d, name] of Object.entries(patch.holidays)) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !d.startsWith(patch.month)) continue
+      if (name === null) delete hol[d]; else hol[d] = String(name).slice(0, 80)
+    }
+    if (!Object.keys(hol).length) delete m.holidays
   }
   if (patch.dates) {
     for (const [name, d] of Object.entries(patch.dates)) cfg.dates[name] = { ...(cfg.dates[name] ?? {}), ...d }
