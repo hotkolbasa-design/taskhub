@@ -11,6 +11,7 @@ import { canAccessCrm } from '@/lib/utils/crm-access'
 import { isDemo } from '@/lib/demo/mode'
 import { bitrix } from './students'
 import { expertsOf } from './hunters-v2-cfg'
+import { normOff } from '@/lib/utils/work-calendar'
 import type {
   HunterReport, HvAccess, HvAccount, HvConfig, HvDayMap, HvExpert, HvExtras, HvLink, HvPersonCfg, HvSheetPay, HvGrid,
 } from './types'
@@ -392,7 +393,11 @@ export async function patchHunterConfig(patch: HvPatch): Promise<HvConfig> {
     const m = (cfg.months[patch.month] ??= {})
     if (patch.people) {
       m.people ??= {}
-      for (const [name, fields] of Object.entries(patch.people)) m.people[name] = { ...(m.people[name] ?? {}), ...fields }
+      for (const [name, fields] of Object.entries(patch.people)) {
+        const f = { ...fields }
+        if ('off' in f) { const o = normOff(f.off); if (o) f.off = o; else delete f.off }
+        m.people[name] = { ...(m.people[name] ?? {}), ...f }
+      }
     }
     if (patch.grids) m.grids = patch.grids
   }

@@ -5,7 +5,8 @@ import { computePay, DEFAULT_PAY } from './hunter-pay'
 import { readSnapshot, writeSnapshot } from './snapshots'
 import { readCallsCopy, saveCallsCopy, hasMonthCalls, type CallsRaw } from './calls-copy'
 import { serialToDateKey } from './utils'
-import { isWorkday } from '@/lib/utils/work-calendar'
+import { DEFAULT_OFF, dow, isWorkday } from '@/lib/utils/work-calendar'
+import { resolvePerson } from './hunters-v2-cfg'
 import type {
   ExpertCard, HunterCandidate, HunterCard, HunterDayStat, HunterNorm, HunterReport, HunterWeek,
 } from './types'
@@ -49,7 +50,8 @@ const median = (a: number[]): number | null => {
 
 /** Недельный план на неделю, где меньше пяти рабочих дней (стык месяцев, выход, праздник): пропорционально рабочим дням. */
 // план недели целый: в отчёте записи и проведённые — только целые, «2 / 2 · 111 %» от плана 1,8 сбивает
-const weekPlan = (perWeek: number, ndays: number) => Math.round(perWeek * ndays / 5)
+// pw — рабочих дней в неделе по графику хантера (по умолчанию 5)
+const weekPlan = (perWeek: number, ndays: number, pw = 5) => Math.round(perWeek * ndays / pw)
 
 export function monthDays(monthKey: string): string[] {
   const [y, m] = monthKey.split('-').map(Number)
@@ -368,6 +370,9 @@ export async function computeHunters(monthKey: string, raw?: CallsRaw): Promise<
     const norm = norms.byName[h.name] ?? { ...NORM_FALLBACK }
     const got = byName.get(h.name) ?? new Map<string, Agg>()
     const short = shortName(h.name)
+    // выходные дни недели у каждого хантера свои: их задают руководители в нормах месяца
+    const off = resolvePerson(cfg, monthKey, h.name).off ?? DEFAULT_OFF
+    const pw = Math.max(1, 7 - off.length)
 
     // Секунды за месяц — без округления по дням: по ним считается оклад, и сумма должна
     // сходиться с листом отдела до тенге
@@ -388,7 +393,7 @@ export async function computeHunters(monthKey: string, raw?: CallsRaw): Promise<
       }
       const w = waDays[date]
       if (w) Object.assign(base, { waN: w.n, waMin: w.min, waTalks: w.talks, waTalks60: w.talks60 })
-      base.evaluable = isWorkday(date, hol) && date < today && !(date in norms.except)
+      base.evaluable = isWorkday(date, hol, off) && date < today && !(date in norms.except)
         && (!norm.firstDay || date >= norm.firstDay)
       return base
     })
@@ -405,19 +410,19 @@ export async function computeHunters(monthKey: string, raw?: CallsRaw): Promise<
         if (iso > w.to) break
         weekDays.push(iso)
       }
-      const inMonth = weekDays.filter(d => d.startsWith(monthKey) && isWorkday(d, hol))
+      const inMonth = weekDays.filter(d => d.startsWith(monthKey) && isWorkday(d, hol, off))
       const worked = inMonth.filter(d => !norm.firstDay || d >= norm.firstDay)
       const roles = settings[h.name]?.roles
-      const perWeek = roles?.bookDay ? roles.bookDay * 5 : (roles?.bookWeek ?? 0)
+      const perWeek = roles?.bookDay ? roles.bookDay * pw : (roles?.bookWeek ?? 0)
       return {
         label: w.label, from: w.from, to: w.to,
         fact: itogi.value('По хантерам', short, 'назначено', i),
-        plan: worked.length ? weekPlan(perWeek, worked.length) : null,
+        plan: worked.length ? weekPlan(perWeek, worked.length, pw) : null,
         done: w.to < today,
         ndays: worked.length,
-        partial: weekDays.some(d => !d.startsWith(monthKey) && new Date(d + 'T00:00:00Z').getUTCDay() % 6 !== 0),
+        partial: weekDays.some(d => !d.startsWith(monthKey) && !off.includes(dow(d))),
         held: itogi.value('По хантерам', short, 'проведено', i),
-        heldPlan: worked.length && roles?.heldWeek ? weekPlan(roles.heldWeek, worked.length) : null,
+        heldPlan: worked.length && roles?.heldWeek ? weekPlan(roles.heldWeek, worked.length, pw) : null,
       }
     })
 
@@ -435,7 +440,7 @@ export async function computeHunters(monthKey: string, raw?: CallsRaw): Promise<
       officialTotal: sum(d => d.official), realTotal: sum(d => d.real),
       talkTotalMin: talkSecTotal / 60,
       talksTotal: sum(d => d.talks), talks60Total: sum(d => d.talks60),
-      weekendDays: dayStats.filter(d => !isWorkday(d.date, hol) && d.out > 0).length,
+      weekendDays: dayStats.filter(d => !isWorkday(d.date, hol, off) && d.out > 0).length,
       groups: groups.get(h.name) ?? { talk: 0, self: 0, err: 0, miss: 0 },
       errNums: errNums.size,
       errTop: errNums.size ? Math.max(...errNums.values()) : 0,
@@ -450,7 +455,7 @@ export async function computeHunters(monthKey: string, raw?: CallsRaw): Promise<
       expertName: itogi.experts.includes(short) ? short : null,
     }
     const pay = settings[h.name]?.pay ?? DEFAULT_PAY
-    return { ...card, pay: computePay(card, pay, hol) }
+    return { ...card, pay: computePay(card, pay, hol, off) }
   })
 
   // Эксперты — чтобы хантера, который сам проводит консультации, было с кем сравнить
@@ -586,18 +591,20 @@ async function withLiveSettings(report: HunterReport): Promise<HunterReport> {
       return { ...w, held: i < 0 ? 0 : itogi.value('По хантерам', h.short, 'проведено', i) }
     })
     if (!live) return { ...h, weeks: filled }
-    const perWeek = live.roles.bookDay ? live.roles.bookDay * 5 : live.roles.bookWeek
+    const off = resolvePerson(cfg, report.monthKey, h.name).off ?? DEFAULT_OFF
+    const pw = Math.max(1, 7 - off.length)
+    const perWeek = live.roles.bookDay ? live.roles.bookDay * pw : live.roles.bookWeek
     // ndays — рабочие дни недели, которые человек отработал: они из снимка и не меняются
     const weeks: HunterWeek[] = filled.map(w => ({
       ...w,
-      plan: w.plan === null ? null : weekPlan(perWeek, w.ndays),
-      heldPlan: w.plan === null || !live.roles.heldWeek ? null : weekPlan(live.roles.heldWeek, w.ndays),
+      plan: w.plan === null ? null : weekPlan(perWeek, w.ndays, pw),
+      heldPlan: w.plan === null || !live.roles.heldWeek ? null : weekPlan(live.roles.heldWeek, w.ndays, pw),
     }))
     const card = {
       ...h, weeks,
       bookPlan: weeks.filter(w => w.done && w.plan !== null).reduce((sum, w) => sum + (w.plan ?? 0), 0),
     }
-    return { ...card, pay: computePay(card, live.pay, hol) }
+    return { ...card, pay: computePay(card, live.pay, hol, off) }
   })
   // Состав — тоже настройка: добавили человека в список, и предложение «его нет в разделе»
   // должно пропасть, даже пока снимок не пересобран

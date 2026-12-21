@@ -19,12 +19,12 @@ type PayBase = Pick<HunterCard,
   | 'talkTotalMin' | 'wa' | 'norm' | 'days'>
 
 /**
- * Норма разговора за месяц для оклада: минуты в рабочий день × все рабочие дни месяца
+ * Норма разговора за месяц для оклада: минуты в рабочий день × все рабочие дни месяца по графику хантера
  * (праздник, отмеченный руководителями в настройках месяца, не рабочий день и норму не увеличивает).
  * Новенькому так же, без поправки на дату выхода, и дни вне оценки не вычитаются.
  */
-export function talkNormMonth(card: Pick<HunterCard, 'norm' | 'days'>, hol?: Holidays): number {
-  return card.norm.talkMin * card.days.filter(d => isWorkday(d.date, hol)).length
+export function talkNormMonth(card: Pick<HunterCard, 'norm' | 'days'>, hol?: Holidays, off?: readonly number[]): number {
+  return card.norm.talkMin * card.days.filter(d => isWorkday(d.date, hol, off)).length
 }
 
 /**
@@ -34,11 +34,11 @@ export function talkNormMonth(card: Pick<HunterCard, 'norm' | 'days'>, hol?: Hol
  * Оклад — пропорционально разговору: MIN(оклад, оклад × факт ÷ норма). Факт — телефония
  * и WhatsApp за весь месяц, выходные тоже; норма — talkNormMonth.
  */
-export function computePay(card: PayBase, pay: HunterPay, hol?: Holidays): HunterPayResult {
+export function computePay(card: PayBase, pay: HunterPay, hol?: Holidays, off?: readonly number[]): HunterPayResult {
   const dials = pay.dialSource === 'real' ? card.realTotal : card.officialTotal
   const normDays = pay.dialSource === 'real' ? card.realOk : card.officialOk
   const talkFact = card.talkTotalMin + (card.wa?.minutes ?? 0)
-  const talkNorm = talkNormMonth(card, hol)
+  const talkNorm = talkNormMonth(card, hol, off)
   const byTalk = (card.days[0]?.date ?? '') >= TALK_BASE_FROM && talkNorm > 0
   const baseShare = byTalk ? Math.min(1, talkFact / talkNorm) : 1
   const r: HunterPayResult = {

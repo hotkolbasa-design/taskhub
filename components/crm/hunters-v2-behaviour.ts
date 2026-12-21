@@ -4,7 +4,7 @@
 // что должно пережить перерисовку (свёрнутые группы, набранное и ещё не записанное), лежит в ctx.ui.
 import type { Hunter, HunterReport, HvGrid, HvPersonCfg } from '@/lib/crm/types'
 import type { HvPatch } from '@/lib/crm/hunters-v2'
-import { barWidth, esc, fmt, gridCardHtml, gridRowHtml, hm, mark, renderHunters2, status } from '@/lib/crm/hunters-v2-view'
+import { barWidth, esc, fmt, gridCardHtml, gridRowHtml, hm, mark, offLabel, renderHunters2, status } from '@/lib/crm/hunters-v2-view'
 import { plural, t } from '@/lib/i18n'
 import { rkName } from '@/lib/utils/work-calendar'
 
@@ -96,6 +96,7 @@ export function attachHunters2(root: HTMLElement, ctx: Hv2Ctx): () => void {
     if (el.classList.contains('pk')) return el.dataset.v ?? ''
     if (el.classList.contains('gsel')) return el.dataset.g ?? ''
     if (el.classList.contains('acc')) return el.dataset.acc ?? ''
+    if (el.classList.contains('offd')) return el.dataset.off ?? ''
     return ''
   }
 
@@ -127,12 +128,19 @@ export function attachHunters2(root: HTMLElement, ctx: Hv2Ctx): () => void {
         : `<span class="st bad" aria-hidden="true">✕</span><span>${esc(t('не выбран'))}</span>`
     }
   }
+  const offOf = (v: string | undefined) => (v ?? '').split(',').filter(Boolean).map(Number)
+  const setOff = (btn: HTMLElement, v: string) => {
+    btn.dataset.off = v
+    const n = btn.querySelector('.offd-n')
+    if (n) n.textContent = offLabel(offOf(v))
+  }
   const setVal = (el: HTMLElement, v: string) => {
     if (isText(el)) el.value = v
     else if (el.dataset.pick === 'date') setDate(el, v)
     else if (el.classList.contains('pk')) setTime(el, v)
     else if (el.classList.contains('gsel')) el.dataset.g = v
     else if (el.classList.contains('acc')) setAcc(el, v)
+    else if (el.classList.contains('offd')) setOff(el, v)
   }
 
   const mark2 = (fk: string, cls: 'saving' | 'saved' | 'err', ms = 0) => {
@@ -605,7 +613,8 @@ export function attachHunters2(root: HTMLElement, ctx: Hv2Ctx): () => void {
     b.focus()
   })
 
-  // праздники месяца: подсказка календаря РК — одной кнопкой, любой другой будний день — календарём месяца
+  // праздники месяца: подсказка календаря РК — одной кнопкой, любой другой день — календарём месяца;
+  // выходной тоже можно отметить: у кого он рабочий по графику, праздник уберёт его из плана
   const mk = r.monthKey
   const hol = r.cfg?.months[mk]?.holidays ?? {}
   const saveHol = (d: string, name: string | null, busy?: HTMLElement) =>
@@ -623,10 +632,10 @@ export function attachHunters2(root: HTMLElement, ctx: Hv2Ctx): () => void {
     for (let k = 1; k <= n; k++) {
       const s = `${mk}-${String(k).padStart(2, '0')}`
       const on = s in hol
-      h += `<button type="button" class="cal-d" data-hd="${s}" aria-pressed="${on}"${(sd + k - 1) % 7 >= 5 ? ' disabled' : ''} `
+      h += `<button type="button" class="cal-d" data-hd="${s}" aria-pressed="${on}" `
         + `aria-label="${k} ${esc(t(MG[m]))} ${y}${on ? esc(` — ${t('праздник')}`) : ''}">${k}</button>`
     }
-    return `${h}</div><p class="hol-f">${esc(t('Нажмите на будний день — он станет праздником, ещё раз — снова рабочим.'))}</p></div>`
+    return `${h}</div><p class="hol-f">${esc(t('Нажмите на день — он станет праздником, ещё раз — снова рабочим.'))}</p></div>`
   }
   const openHol = (b: HTMLElement) => open(b, holHtml(), ev => {
     if (ev.type !== 'click') return
@@ -639,12 +648,43 @@ export function attachHunters2(root: HTMLElement, ctx: Hv2Ctx): () => void {
     saveHol(d, d in hol ? null : typed || rkName(d) || '', b)
   })
 
+  // выходные дни недели у хантера: свой график, отмеченный день — выходной; хотя бы один день остаётся рабочим
+  const offHtml = (b: HTMLElement) => {
+    const off = offOf(b.dataset.off)
+    const title = t('Выходные дни: {who}', { who: b.dataset.label ?? '' })
+    return `<div class="cal off-cal" role="dialog" aria-label="${esc(title)}"><div class="cal-h"><b>${esc(title)}</b></div><div class="cal-g">`
+      + WD.map((w, i) => {
+        const on = off.includes(i)
+        return `<button type="button" class="cal-d" data-wd="${i}" aria-pressed="${on}"${!on && off.length >= 6 ? ' disabled' : ''} `
+          + `aria-label="${esc(`${t(w)} — ${on ? t('выходной') : t('рабочий')}`)}">${esc(t(w))}</button>`
+      }).join('')
+      + `</div><p class="hol-f">${esc(t('Нажмите на день — он станет выходным, ещё раз — рабочим. В выходной плана нет, работа в него — отработка.'))}</p></div>`
+  }
+  const openOff = (b: HTMLElement) => open(b, offHtml(b), ev => {
+    if (ev.type !== 'click') return
+    const tb = tgt(ev)?.closest<HTMLButtonElement>('button[data-wd]')
+    if (!tb || tb.disabled) return
+    const i = Number(tb.dataset.wd)
+    const cur = offOf(b.dataset.off)
+    const off = (cur.includes(i) ? cur.filter(k => k !== i) : [...cur, i]).sort((x, y) => x - y)
+    if (off.length > 6) return
+    const v = off.join(',')
+    const fk = b.dataset.fk ?? ''
+    setOff(b, v)
+    drafts[fk] = v
+    redraw(offHtml(b))
+    popEl()?.querySelector<HTMLElement>(`[data-wd="${i}"]`)?.focus({ preventScroll: true })
+    // несколько дней подряд уходят одной записью; закрыли окно — запись сразу
+    schedule('pick', 'cfg', { patch: personPatch(b.dataset.x ?? '', { off }), fks: [[fk, v]] })
+  })
+
   const keyOf = (b: HTMLElement) => b.dataset.fk ?? (b.id ? `#${b.id}` : '')
   const openFor = (b: HTMLElement) => {
     if (b.classList.contains('acc')) openAcc(b)
     else if (b.id === 'vis-edit') openVis(b)
     else if (b.id === 'hol-other') openHol(b)
     else if (b.classList.contains('gsel')) openGsel(b)
+    else if (b.classList.contains('offd')) openOff(b)
     else if (b.dataset.pick === 'date') openDate(b)
     else if (b.classList.contains('pk')) openTime(b)
   }
@@ -659,7 +699,7 @@ export function attachHunters2(root: HTMLElement, ctx: Hv2Ctx): () => void {
     }
   }
 
-  // ── план записей: в неделю или в будний день — число ×5 или ÷5, клетки берут новый план ──
+  // ── план записей: в неделю или в рабочий день — число × или ÷ на рабочие дни его недели, клетки берут новый план ──
 
   const bunit = (b: HTMLElement) => {
     const seg = b.closest<HTMLElement>('.segc')
@@ -670,7 +710,8 @@ export function attachHunters2(root: HTMLElement, ctx: Hv2Ctx): () => void {
     seg.querySelectorAll('button').forEach(z => z.setAttribute('aria-pressed', z === b ? 'true' : 'false'))
     inp.dataset.unit = u
     const v = parseFloat(inp.value)
-    if (v > 0) inp.value = u === 'day' ? String(Math.max(1, Math.round(v / 5))) : String(v * 5)
+    const pw = Number(seg.dataset.pw) || 5
+    if (v > 0) inp.value = u === 'day' ? String(Math.max(1, Math.round(v / pw))) : String(v * pw)
     const was = inp.dataset.live
     if (was) {
       const ok = was.slice(was.lastIndexOf(':') + 1)
@@ -886,7 +927,7 @@ export function attachHunters2(root: HTMLElement, ctx: Hv2Ctx): () => void {
         if (!hb.disabled) saveHol(add ?? hb.dataset.holDel ?? '', add ? hb.dataset.holName ?? '' : null, hb)
         return
       }
-      const pb = el.closest<HTMLElement>('.acc, #vis-edit, #hol-other, .gsel, .pk')
+      const pb = el.closest<HTMLElement>('.acc, #vis-edit, #hol-other, .gsel, .offd, .pk')
       if (pb) { if (!(pb as HTMLButtonElement).disabled) openFor(pb); return }
 
       if (el.closest('#grid-new')) {

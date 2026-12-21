@@ -393,14 +393,14 @@ export type HvDayMap = Record<string, number>
  * действует на весь этот месяц и на следующие, пока его не поменяют. null — «не задано».
  */
 export type HvPersonCfg = {
-  dials?: number | null        // наборов в будний день (зачтённых, с WhatsApp)
-  talkMin?: number | null      // минут разговора в будний день
+  dials?: number | null        // наборов в рабочий день хантера (зачтённых, с WhatsApp)
+  talkMin?: number | null      // минут разговора в рабочий день хантера
   hours?: number | null        // часов с работой за день
   perHour?: number | null      // наборов, чтобы час засчитался
   dayStart?: number | null     // начало рабочего дня, минуты от полуночи
   dayEnd?: number | null
   book?: number | null         // план записей на консультацию
-  bookUnit?: 'week' | 'day'    // в неделю или в будний день
+  bookUnit?: 'week' | 'day'    // в неделю или в рабочий день хантера
   heldPct?: number | null      // доходимость, %
   expBook?: number | null      // эксперту: назначено к нему в будний день
   conduct?: string | null      // эксперту: проведено в будний день — «3» или «3–4»
@@ -409,6 +409,7 @@ export type HvPersonCfg = {
   base?: number | null         // хантеру: оклад за месяц
   per?: number | null          // хантеру: за каждого, кто пришёл на консультацию
   grid?: string                // хантеру: id сетки бонуса; '' — не выбрана, '0' — без бонуса
+  off?: number[]               // хантеру: выходные дни недели, 0 — пн … 6 — вс; по умолчанию сб и вс
 }
 
 export type HvGrid = { id: string; name: string; steps: { from: number | null; sum: number | null }[] }

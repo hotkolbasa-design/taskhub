@@ -157,6 +157,10 @@
 .hv2 .gsel{width:132px;background:var(--bg)}
 .hv2 .gsel-n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hv2 .gsel.none .gsel-n{color:var(--text2)}
+.hv2 .offd{width:132px;background:var(--bg)}
+.hv2 .offd-n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hv2 .off-cal{width:240px}
+.hv2 .off-cal .cal-g{gap:4px}
 .hv2 .gridt{border-collapse:collapse;font-size:13px;margin-bottom:8px}
 .hv2 .gridt th{font-weight:500;color:var(--text2);font-size:12px;text-align:left;padding:4px 8px 4px 0}
 .hv2 .gridt td{padding:3px 8px 3px 0}

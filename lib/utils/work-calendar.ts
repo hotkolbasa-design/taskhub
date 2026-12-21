@@ -1,5 +1,6 @@
 /**
- * Рабочие дни при пятидневке: будни месяца без праздников, которые руководители отметили в настройках
+ * Рабочие дни: дни недели по графику человека (по умолчанию пн–пт; выходные дни недели у каждого хантера
+ * задают руководители, HvPersonCfg.off) без праздников, которые руководители отметили в настройках
  * раздела «Хантеры» (HvConfig.months[месяц].holidays). Сами по себе праздники не вычитаются.
  *
  * Ниже — производственный календарь Казахстана, только как подсказка «добавить праздник».
@@ -57,14 +58,22 @@ const OFF: Record<string, DayOff> = {
   '2027-12-16': { name: 'День Независимости' },
 }
 
-const weekend = (iso: string) => {
-  const wd = new Date(`${iso}T00:00:00Z`).getUTCDay()
-  return wd === 0 || wd === 6
+/** День недели: 0 — понедельник … 6 — воскресенье. */
+export const dow = (iso: string) => (new Date(`${iso}T00:00:00Z`).getUTCDay() + 6) % 7
+
+/** Выходные дни недели по умолчанию — суббота и воскресенье. */
+export const DEFAULT_OFF: readonly number[] = [5, 6]
+
+/** Выходные дни недели из настройки: целые 0–6 без повторов; хотя бы один день остаётся рабочим. */
+export function normOff(off: unknown): number[] | null {
+  if (!Array.isArray(off)) return null
+  const out = [...new Set(off.map(Number).filter(x => Number.isInteger(x) && x >= 0 && x <= 6))].sort((a, b) => a - b)
+  return out.length < 7 ? out : null
 }
 
-/** Рабочий день: будний и не отмеченный праздником. */
-export function isWorkday(iso: string, hol?: Holidays): boolean {
-  return !weekend(iso) && !(hol && iso in hol)
+/** Рабочий день: не выходной по графику и не отмеченный праздником. */
+export function isWorkday(iso: string, hol?: Holidays, off: readonly number[] = DEFAULT_OFF): boolean {
+  return !off.includes(dow(iso)) && !(hol && iso in hol)
 }
 
 /** Праздники и перенесённые выходные месяца по календарю РК, выпавшие на будни: подсказка для настройки. */
