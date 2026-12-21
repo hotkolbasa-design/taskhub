@@ -801,7 +801,35 @@ export const crm: Record<string, string> = {
   '{who}, {date}: выходной': '{who}, {date}: day off',
   'выходной; если хантер работал — в клетке цифры дня: это отработка, она идёт в «Среднее»': 'day off; if the hunter worked, the cell shows the day’s figures — a make-up day that counts toward the average',
   'Выходной, отработка: цифры дня идут в «Среднее за будний день», плана на выходной нет.': 'Day off, make-up work: the day’s figures count toward the weekday average; there is no weekend target.',
-  'С отработкой в выходные ({dates}): их цифры прибавлены, делится на будни.': 'Includes weekend make-up ({dates}): added in, divided by weekdays.',
+  'С отработкой в выходные и праздники ({dates}): их цифры прибавлены, делится на рабочие дни.': 'Includes make-up on days off and holidays ({dates}): added in, divided by working days.',
+  'Праздник, отработка: цифры дня идут в «Среднее за будний день», плана на праздник нет.': 'Holiday, make-up work: the day’s figures count toward the weekday average; there is no holiday target.',
+  '{who}, {date}: праздник, нерабочий день': '{who}, {date}: public holiday, day off',
+  'праздник': 'holiday',
+  'рабочий': 'working',
+  'праздник {dates}': 'holiday {dates}',
+  ', праздник {dates}': ', holiday {dates}',
+  ' · праздник {dates}: план за {days}': ' · holiday {dates}: target for {days}',
+  '{who}, {week}: записали {n}; рабочих дней нет — праздники, плана нет': '{who}, {week}: {n} booked; no working days — holidays, no target',
+  '{date} — {name}': '{date} — {name}',
+  '{date} — перенесённый выходной: {name} {from} пришёлся на выходной': '{date} — transferred day off: {name} on {from} fell on a weekend',
+  '{date} — рабочий день по переносу: отрабатывается {from}. В плане, как будний.': '{date} — working day by transfer, in exchange for {from}. In the target like a weekday.',
+  'Праздник — нерабочий день по производственному календарю: в план и норму оклада не входит. Работа в этот день — отработка.': 'A public holiday is a day off under the official work calendar: it is not in the target or the salary norm. Work on that day is make-up work.',
+  '{list}: нерабочий день по производственному календарю, в план и норму оклада не входит; работа в этот день — отработка': '{list}: day off under the official work calendar, not in the target or the salary norm; work on that day is make-up work',
+  'Праздник {dates} в норму не входит.': 'The {dates} holiday is not in the norm.',
+  ': лист считает {a}, праздник {dates} не вычтен': ': the sheet counts {a}, the {dates} holiday not deducted',
+  'Праздники {dates} в норму не входят.': 'The {dates} holidays are not in the norm.',
+  'Новый год': 'New Year',
+  'Православное Рождество': 'Orthodox Christmas',
+  'Международный женский день': 'International Women’s Day',
+  'Наурыз мейрамы': 'Nauryz',
+  'Праздник единства народа Казахстана': 'Unity Day of the People of Kazakhstan',
+  'День защитника Отечества': 'Defender of the Fatherland Day',
+  'День Победы': 'Victory Day',
+  'Курбан айт': 'Kurban Ait',
+  'День столицы': 'Capital City Day',
+  'День Республики': 'Republic Day',
+  'День Независимости': 'Independence Day',
+  'День Конституции': 'Constitution Day',
   'неделя ещё не началась': 'the week hasn’t started yet',
   'нет данных из таблицы собеседований': 'no data from the interviews workbook',
   'сбой телефонии, день остаётся в плане': 'telephony outage, the day stays in the plan',
@@ -950,8 +978,8 @@ export const crm: Record<string, string> = {
   'конверсия в продажу': 'conversion to a sale',
   'Оплата хантера, тенге': 'Hunter pay, tenge',
   'Оклад за месяц': 'Monthly salary',
-  'полный — при норме разговора за все будни месяца; у нового 0, пока не впишут':
-    'paid in full when the talk target is met for every weekday of the month; a new hire has 0 until it’s entered',
+  'полный — при норме разговора за все рабочие дни месяца; у нового 0, пока не впишут':
+    'paid in full when the talk target is met for every working day of the month; a new hire has 0 until it’s entered',
   'оклад за месяц': 'monthly salary',
   'За каждого, кто пришёл': 'Per client who came',
   'на консультацию по записи хантера': 'to a consultation booked by the hunter',
@@ -1065,15 +1093,15 @@ export const crm: Record<string, string> = {
     'A booking week runs Monday to Saturday by consultation date, as in «Итоги». A newcomer’s first week cuts the target to the days since their start.',
   'Звонки по WhatsApp телефония не видит, их вносят руками. Они идут в факт: в наборы, в разговоры и в их минуты. Время звонка у них не записывается, поэтому в часы с работой и в перерыв они не попадают. Строка листа месяца «Наборы без сброса» WhatsApp не включает, поэтому наборы на странице больше неё. В этом месяце: {list}.':
     'Telephony doesn’t see WhatsApp calls; they are entered by hand. They count toward the actual: dials, conversations and their minutes. Their call time isn’t recorded, so they don’t count toward active hours or the gap. The month sheet row «Наборы без сброса» excludes WhatsApp, so dials on this page are higher. This month: {list}.',
-  'Заработок — оклад, умноженный на долю нормы разговора за месяц (не больше 100%; разговор вместе с WhatsApp), плюс ставка за каждого, кто пришёл на консультацию по записи хантера, плюс бонус по сетке за каждую неделю. Норма месяца — дневная норма, умноженная на все будние дни месяца, и у новенького тоже. В заработок за месяц идут только его дни: неделя на стыке месяцев делится по границе месяца. Наборы в карточке — план и факт работы, на сумму не влияют.':
-    'Earnings are the salary multiplied by the share of the month’s talk target met (capped at 100%; talk time includes WhatsApp), plus a rate for each client who came to a consultation booked by the hunter, plus the scale bonus for each week. The monthly target is the daily target multiplied by all weekdays of the month, for newcomers too. Monthly earnings include only that month’s days: a week spanning two months is split at the month boundary. Dials in the card are target and actual of the work; they don’t affect the amount.',
+  'Заработок — оклад, умноженный на долю нормы разговора за месяц (не больше 100%; разговор вместе с WhatsApp), плюс ставка за каждого, кто пришёл на консультацию по записи хантера, плюс бонус по сетке за каждую неделю. Норма месяца — дневная норма, умноженная на все рабочие дни месяца по производственному календарю (праздники и перенесённые выходные не входят), и у новенького тоже. В заработок за месяц идут только его дни: неделя на стыке месяцев делится по границе месяца. Наборы в карточке — план и факт работы, на сумму не влияют.':
+    'Earnings are the salary multiplied by the share of the month’s talk target met (capped at 100%; talk time includes WhatsApp), plus a rate for each client who came to a consultation booked by the hunter, plus the scale bonus for each week. The monthly target is the daily target multiplied by all working days of the month under the official work calendar (public holidays and transferred days off excluded), for newcomers too. Monthly earnings include only that month’s days: a week spanning two months is split at the month boundary. Dials in the card are target and actual of the work; they don’t affect the amount.',
   'Оклад сверяется с листом месяца таблицы звонков (блок «План и факт», строка «К выплате» — там только оклад). Формула та же, разговор — исходящие, принятые входящие и WhatsApp, как там. Если суммы разойдутся, руководитель видит в карточке обе и причину: другой разговор, другой оклад или другая норма.':
     'The salary is checked against the month sheet of the call workbook (block «План и факт», row «К выплате» — salary only). The formula is the same; talk time is outgoing, answered incoming and WhatsApp, as there. If the amounts differ, a manager sees both in the card with the reason: different talk time, salary or target.',
   'Час с работой — {rule}: исходящих без сброса и принятых входящих. Перерыв — время от первого звонка до последнего, делённое на число промежутков между исходящими; за неделю и месяц — среднее по дням. Так считает лист месяца.':
     'An active hour is {rule}: outgoing calls without drops plus answered incoming. The gap is the time from the first call to the last, divided by the number of intervals between outgoing calls; for a week or month — the daily average. This is how the month sheet counts it.',
   'Выводов за этот месяц пока нет.': 'No takeaways for this month yet.',
-  'Норма спрашивается за каждый прошедший будний день, включая день сбоя телефонии: недобор хантер добирает в другие дни. Черта на полосе — 100% плана.':
-    'The target applies to every past weekday, including telephony outage days: the hunter makes up the shortfall on other days. The line on the bar is 100% of target.',
+  'Норма спрашивается за каждый прошедший рабочий день, включая день сбоя телефонии: недобор хантер добирает в другие дни. Черта на полосе — 100% плана.':
+    'The target applies to every past working day, including telephony outage days: the hunter makes up the shortfall on other days. The line on the bar is 100% of target.',
   'Сколько наборов хантер сделал за каждый день месяца против дневной нормы, выходные тоже. Наведите на клетку — там разбивка звонков за день.':
     'How many dials the hunter made on each day of the month, weekends included, against the daily target. Hover a cell for the day’s call breakdown.',
   'Сколько минут хантер проговорил с клиентами за день, часы:минуты, против дневной нормы.':
@@ -1140,9 +1168,9 @@ export const crm: Record<string, string> = {
     'Dials, talk time and hours run through yesterday, {date}: today is in neither the target nor the actual. Bookings and show-ups are as of now.',
   'Записи и доходимость — на текущий момент, по тем же числам, что таблица собеседований: идущая неделя считается целиком, вместе с записями на её оставшиеся дни. Пока неделя идёт, цвет показывает отставание только за прошедшие дни, а консультации, время которых ещё не наступило, не портят доходимость.':
     'Bookings and show rate are as of now and use the same figures as the interviews workbook: the current week counts in full, including bookings for its remaining days. While the week is in progress, colour shows a lag only over the days already past, and consultations that haven’t taken place yet don’t lower the show rate.',
-  'Наборы, разговор и часы в карточке — по вчерашний день включительно: сегодняшний день не входит ни в план, ни в факт, пока не закончится. Норма — за прошедшие будние дни, с первого рабочего дня человека. Работа в выходной — отработка: её цифры прибавляются к будним, а делится всё на число будней; плана на выходные нет. Сегодняшние цифры — в таблицах по дням.':
-    'Dials, talk time and hours in the card run through yesterday: today is in neither the target nor the actual until it ends. The target covers past weekdays, starting from the person’s first working day. Weekend work is a make-up: it is added to the weekdays, and the total is divided by the number of weekdays; there is no weekend target. Today’s figures are in the daily tables.',
-  ', за {week} — {plan} ({days} из 5)': ', {plan} for {week} ({days} of 5)',
+  'Наборы, разговор и часы в карточке — по вчерашний день включительно: сегодняшний день не входит ни в план, ни в факт, пока не закончится. Норма — за прошедшие рабочие дни (будни без праздников), с первого рабочего дня человека. Работа в выходной или праздник — отработка: её цифры прибавляются к рабочим дням, а делится всё на их число; плана на выходные и праздники нет. Сегодняшние цифры — в таблицах по дням.':
+    'Dials, talk time and hours in the card run through yesterday: today is in neither the target nor the actual until it ends. The target covers past working days (weekdays minus public holidays), starting from the person’s first working day. Work on a weekend or holiday is a make-up: it is added to the working days, and the total is divided by their number; there is no target for weekends and holidays. Today’s figures are in the daily tables.',
+  ', за {week} — {plan} ({days} из 5{hol})': ', {plan} for {week} ({days} of 5{hol})',
   '+ Добавить эксперта': '+ Add an expert',
   'Новый хантер появится здесь сам, под таблицей, — после первых звонков или записей. Нажмите «Добавить», затем выше заполните его столбец: нормы, первый рабочий день, оклад, ставку и сетку.':
     'A new hunter appears here automatically, below the table, after their first calls or bookings. Click “Add”, then fill in their column above: targets, first working day, base salary, rate and pay scale.',
@@ -1403,6 +1431,7 @@ export const crmPlurals: Record<string, [string, string]> = {
   'crm|предоплата': ['deposit', 'deposits'],
   'crm|звонок': ['call', 'calls'],
   'crm|будний день': ['weekday', 'weekdays'],
+  'crm|рабочий день': ['working day', 'working days'],
   'crm|секунда': ['second', 'seconds'],
   'crm|дня': ['day', 'days'],
   'crm|строка': ['row', 'rows'],

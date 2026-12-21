@@ -564,3 +564,6 @@
 .hv2 .heat td.c.wed:not(.today){box-shadow:inset 0 0 0 1px var(--border)}
 .hv2 .heat td.c.wed.plain{background:transparent!important}
 .hv2 .sw.we{width:auto;padding:0 4px;font-size:10px;box-shadow:inset 0 0 0 1px var(--border)}
+/* Праздник по производственному календарю: столбец как выходной, метка серая — это не сбой */
+.hv2 .heat.days col.hol{width:56px}
+.hv2 .heat th em.hol{color:var(--text2);font-size:10.5px;font-weight:600}

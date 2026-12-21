@@ -4,6 +4,7 @@
 import type { HunterCard, HunterReport, HvExpert, HvGrid, HvLink, HvPersonCfg, NbData, NbFunnel, NbGender, NbGroup, NbHunter } from './types'
 import { HV_DEFAULT, expertsOf, normFallback, resolveGrids, resolvePerson, worksInMonth } from './hunters-v2-cfg'
 import { LOCALE, numericDate, plural, t } from '@/lib/i18n'
+import { dayOff, workOn } from '@/lib/utils/work-calendar'
 
 // ── форматирование ────────────────────────────────────────────────────────────────
 
@@ -215,8 +216,9 @@ function hoursOf(p: Plan, c: Day): [number, number | null] {
 type Week = {
   label: string; from: string; to: string; ca: string; cb: string
   done: boolean; works: boolean          // works — хотя бы один его будний день недели в месяце
-  plan: number | null                     // план записей по его дням; null — план не задан или не работал
+  plan: number | null                     // план записей по его рабочим дням; null — план не задан или не работал
   ndays: number; partial: boolean; start: boolean
+  hol: string[]                           // праздники недели внутри месяца: план без них
   fact: number; held: number; prepay: number
   soon: boolean                           // ещё не началась
   left: number                            // план записей на оставшиеся дни, сегодня в них входит
@@ -270,6 +272,18 @@ type Ctx = {
   weeks: { from: string; to: string }[]
 }
 
+/** Праздники среди дней — только те, что отчёт месяца не считал рабочими: у снимков, снятых до календаря, их нет. */
+const holidaysIn = (c: Ctx, days: string[]) => days.filter(d => !c.wdSet.has(d) && dayOff(d) != null)
+
+/** «16.12 — День Независимости»; у перенесённого выходного — с какого праздника. */
+function holText(d: string): string {
+  const o = dayOff(d)
+  if (!o) return ddmm(d)
+  return o.from
+    ? t('{date} — перенесённый выходной: {name} {from} пришёлся на выходной', { date: ddmm(d), name: t(o.name), from: ddmm(o.from) })
+    : t('{date} — {name}', { date: ddmm(d), name: t(o.name) })
+}
+
 function statOf(c: Ctx, h: Omit<Person, 's' | 'ev'>): { s: Stat; ev: string[] } {
   const { p, day } = h
   const ev = c.weekdays.filter(d => d < c.today && h.start <= d && d <= h.end)
@@ -291,18 +305,23 @@ function statOf(c: Ctx, h: Omit<Person, 's' | 'ev'>): { s: Stat; ev: string[] } 
 
   const v2h = c.r.v2?.hunters[h.name]
   const weeks: Week[] = c.weeks.map((w, i) => {
-    const wd5 = [0, 1, 2, 3, 4].map(k => addDays(w.from, k))
-    const full = wd5.filter(x => c.first <= x && x <= c.last)
-    const work = full.filter(x => h.start <= x && x <= h.end)
+    const inM = (x: string) => c.first <= x && x <= c.last
+    const emp = (x: string) => h.start <= x && x <= h.end
+    const wd5 = [0, 1, 2, 3, 4].map(k => addDays(w.from, k)).filter(inM)
+    const d7 = [0, 1, 2, 3, 4, 5, 6].map(k => addDays(w.from, k)).filter(inM)
+    // план — по рабочим дням недели: праздник и перенесённый выходной его уменьшают, рабочая суббота добавляет
+    const full = d7.filter(x => c.wdSet.has(x))
+    const work = full.filter(emp)
     const ca = w.from > c.first ? w.from : c.first
     const cb = w.to < c.last ? w.to : c.last
     const ww = v2h?.weeks[i]
     const done = cb < c.today
     return {
       label: span2(ca, cb), from: w.from, to: w.to, ca, cb,
-      done, works: work.length > 0,
+      done, works: wd5.some(emp) || work.length > 0,
       plan: work.length && p.bookWeek != null ? p.bookWeek * work.length / 5 : null,
-      ndays: work.length, partial: full.length < 5, start: work.length < full.length,
+      ndays: work.length, partial: wd5.length < 5, start: work.length < full.length,
+      hol: holidaysIn(c, d7),
       fact: ww?.fact || 0, held: ww?.held || 0, prepay: ww?.prepay || 0,
       soon: ca > c.today,
       left: (p.bookDay || 0) * work.filter(x => x >= c.today).length,
@@ -447,7 +466,9 @@ function card(c: Ctx, h: Person): string {
     pnote = t('план {n} в неделю', { n: num1(p.bookWeek!) })
     // неполная неделя — на стыке месяцев или с первого рабочего дня: план по её будням, числом
     for (const w of wl) {
-      if (w.plan && w.ndays < 5) pnote += t(', за {week} — {plan} ({days} из 5)', { week: w.label, plan: fmt(w.plan), days: nbsp(w.ndays, 'будний день', 'будних дня', 'будних дней') })
+      if (!w.plan || w.ndays >= 5) continue
+      const hol = w.hol.length ? t(', праздник {dates}', { dates: andList(w.hol.map(ddmm)) }) : ''
+      pnote += t(', за {week} — {plan} ({days} из 5{hol})', { week: w.label, plan: fmt(w.plan), days: nbsp(w.ndays, 'рабочий день', 'рабочих дня', 'рабочих дней'), hol })
     }
   }
   if (s.bookNext) pnote += t('; записей на следующие недели: {n}', { n: fmt(s.bookNext) })
@@ -505,14 +526,22 @@ function heat(c: Ctx, kind: Kind): string {
   const inWork = (h: Person, d: string) => h.start <= d && d <= h.end && d <= c.today
   const busy = new Set(cols.filter(d => isWe(d) && c.hunters.some(h => inWork(h, d) && workedOn(h.day.get(d) ?? EMPTY_DAY))))
   // выходной, в который никто не работал, — узкий столбец: месяц не растягивается вбок
-  const narrow = (d: string) => isWe(d) && !busy.has(d)
+  const hols = new Set(holidaysIn(c, cols))
+  const narrow = (d: string) => isWe(d) && !busy.has(d) && !hols.has(d)   // праздник — пошире: над ним слово «праздник»
   const th = cols.map(d => {
     const f = isWe(d) ? undefined : c.fails[d]
+    const hol = hols.has(d)
+    const wk = isWe(d) ? null : workOn(d)
     const cls = [f != null ? 'fail' : '', isWe(d) ? 'we' : '', d === c.today ? 'today' : d > c.today ? 'now' : ''].filter(Boolean).join(' ')
     const tip = f != null
       ? ` data-tip="${esc(t('{date} — {why}. День остаётся в плане: недобор хантер добирает в другие дни.', { date: ddmm(d), why: failWhy(f) }))}"`
-      : ''
-    return `<th class="${cls}"${tip}>${f != null ? `<em>${t('сбой')}</em>` : ''}${t(WD[wday(d)])}<br>${dd(d)}</th>`
+      : hol
+        ? ` data-tip="${esc(holText(d) + '. ' + t('Праздник — нерабочий день по производственному календарю: в план и норму оклада не входит. Работа в этот день — отработка.'))}"`
+        : wk
+          ? ` data-tip="${esc(t('{date} — рабочий день по переносу: отрабатывается {from}. В плане, как будний.', { date: ddmm(d), from: ddmm(wk) }))}"`
+          : ''
+    const em = f != null ? `<em>${t('сбой')}</em>` : hol ? `<em class="hol">${t('праздник')}</em>` : wk ? `<em class="hol">${t('рабочий')}</em>` : ''
+    return `<th class="${cls}"${tip}>${em}${t(WD[wday(d)])}<br>${dd(d)}</th>`
   })
   th.push(`<th class="avgh">${t('Среднее')}<br>${t('за будний день')}</th>`)
   const body = c.hunters.map(h => {
@@ -527,7 +556,8 @@ function heat(c: Ctx, kind: Kind): string {
       if (d < h.start) return `<td class="c off" data-tip="${esc(t('{who}, {date}: ещё не работал(-а)', { who: h.short, date: ddmm(d) }))}">·</td>`
       if (d > h.end) return `<td class="c off" data-tip="${esc(t('{who}, {date}: уже не работает', { who: h.short, date: ddmm(d) }))}">·</td>`
       if (we && (d > c.today || !workedOn(x))) {
-        return `<td class="c we" data-tip="${esc(t('{who}, {date}: выходной', { who: h.short, date: ddmm(d) }))}">${t('вых')}</td>`
+        const tip = hols.has(d) ? t('{who}, {date}: праздник, нерабочий день', { who: h.short, date: holText(d) }) : t('{who}, {date}: выходной', { who: h.short, date: ddmm(d) })
+        return `<td class="c we" data-tip="${esc(tip)}">${t('вых')}</td>`
       }
       if (d > c.today) return `<td class="c now" data-tip="${esc(t('{who}, {date}: день ещё не наступил', { who: h.short, date: ddmm(d) }))}"></td>`
       const waT = x.wa
@@ -572,7 +602,9 @@ function heat(c: Ctx, kind: Kind): string {
       if (we) {
         // плана на выходной нет: зелёным — если вышел полный день, иначе без оценки
         const st = `${goal && v >= goal ? 'ok' : 'plain'} wed${d === c.today ? ' today' : ''}`
-        tip = t('Выходной, отработка: цифры дня идут в «Среднее за будний день», плана на выходной нет.') + ' ' + tip
+        tip = (hols.has(d)
+          ? t('Праздник, отработка: цифры дня идут в «Среднее за будний день», плана на праздник нет.')
+          : t('Выходной, отработка: цифры дня идут в «Среднее за будний день», плана на выходной нет.')) + ' ' + tip
         return `<td class="c ${st}" data-tip="${esc(tip)}">${txt}</td>`
       }
       let st: string = goal ? status(v / goal)[0] : 'plain'
@@ -602,9 +634,9 @@ function heat(c: Ctx, kind: Kind): string {
     } else if (goal) {
       const [ast, aic] = status(avg / goal)
       const weT = s.weDone.length
-        ? '. ' + t('С отработкой в выходные ({dates}): их цифры прибавлены, делится на будни.', { dates: andList(s.weDone.map(ddmm)) })
+        ? '. ' + t('С отработкой в выходные и праздники ({dates}): их цифры прибавлены, делится на рабочие дни.', { dates: andList(s.weDone.map(ddmm)) })
         : ''
-      cells.push(`<td class="avg" data-tip="${esc(t('{who}: в среднем за {days} — {pct} нормы', { who: h.short, days: nbsp(nd, 'будний день', 'будних дня', 'будних дней'), pct: pct(avg / goal) }) + weT)}">`
+      cells.push(`<td class="avg" data-tip="${esc(t('{who}: в среднем за {days} — {pct} нормы', { who: h.short, days: nbsp(nd, 'рабочий день', 'рабочих дня', 'рабочих дней'), pct: pct(avg / goal) }) + weT)}">`
         + `<div class="av"><span class="av-m c ${ast}"><span class="av-n">${num}</span><span class="av-s">`
         + `<span class="st ${ast}" aria-hidden="true">${aic}</span><span>${t('норма выполнена')}<br>${inDays(ok, nd)}</span>`
         + `</span></span>${brkT}</div></td>`)
@@ -615,9 +647,9 @@ function heat(c: Ctx, kind: Kind): string {
     const goalTxt = goal == null ? '' : kind === 'dials' ? fmt(goal) : kind === 'talk' ? hm(goal) : t('{n} из {span}', { n: num1(goal), span: p.span })
     return `<tr><th class="who">${who}<small>${goal ? t('норма {goal}', { goal: goalTxt }) : t('без нормы')}</small></th>${cells.join('')}</tr>`
   })
-  const colg = `<colgroup><col class="cw">${cols.map(d => (narrow(d) ? '<col class="we">' : '<col>')).join('')}<col class="ca"></colgroup>`
+  const colg = `<colgroup><col class="cw">${cols.map(d => (narrow(d) ? '<col class="we">' : hols.has(d) ? '<col class="hol">' : '<col>')).join('')}<col class="ca"></colgroup>`
   const nn = cols.filter(narrow).length
-  return `<div class="scroll"><table class="heat days" style="--n:${cols.length - nn * 0.25}">${colg}<thead><tr><th class="who"></th>${th.join('')}</tr></thead>`
+  return `<div class="scroll"><table class="heat days" style="--n:${cols.length - nn * 0.25 + hols.size * 0.4}">${colg}<thead><tr><th class="who"></th>${th.join('')}</tr></thead>`
     + `<tbody>${body.join('')}</tbody></table></div>`
 }
 
@@ -639,6 +671,10 @@ function heatLegend(c: Ctx, kind: Kind): string {
   let lg = items.map(([k, i, x]) => `<span><span class="sw ${k}"><span class="st ${k}">${i}</span></span>${x}</span>`).join('')
   lg += `<span><span class="sw off">·</span>${t('ещё не работал(-а)')}</span>`
   lg += `<span><span class="sw we">${t('вых')}</span>${t('выходной; если хантер работал — в клетке цифры дня: это отработка, она идёт в «Среднее»')}</span>`
+  const mh = holidaysIn(c, c.r.days ?? [])
+  if (mh.length) {
+    lg += `<span><span class="sw we hol">${t('праздник')}</span>${t('{list}: нерабочий день по производственному календарю, в план и норму оклада не входит; работа в этот день — отработка', { list: mh.map(holText).join('; ') })}</span>`
+  }
   lg += `<span><span class="sw fail"></span>${t('сбой телефонии, день остаётся в плане')}</span>`
   if (c.wdSet.has(c.today)) lg += `<span><span class="sw today"></span>${t('сегодня, на текущий момент; в «Среднее» войдёт завтра')}</span>`
   const s0 = c.hunters[0]?.s
@@ -671,10 +707,15 @@ function weeksTable(c: Ctx): string {
   const wth = c.weeks.map(w => {
     const ca = w.from > c.first ? w.from : c.first
     const cb = w.to < c.last ? w.to : c.last
-    const full = [0, 1, 2, 3, 4].map(k => addDays(w.from, k)).filter(x => c.first <= x && x <= c.last).length
+    const inM = (x: string) => c.first <= x && x <= c.last
+    const d7 = [0, 1, 2, 3, 4, 5, 6].map(k => addDays(w.from, k)).filter(inM)
+    const cross = [0, 1, 2, 3, 4].map(k => addDays(w.from, k)).filter(inM).length < 5
+    const full = d7.filter(x => c.wdSet.has(x)).length
+    const hol = holidaysIn(c, d7)
     const run = ca <= c.today && c.today <= cb
     const sub = (run ? `<small class="run">${t('идёт')}</small>` : '')
-      + (full < 5 ? `<small>${t('в месяце {n}', { n: nbsp(full, 'будний день', 'будних дня', 'будних дней') })}</small>` : '')
+      + (hol.length ? `<small>${t('праздник {dates}', { dates: andList(hol.map(ddmm)) })}</small>` : '')
+      + (cross ? `<small>${t('в месяце {n}', { n: nbsp(full, 'рабочий день', 'рабочих дня', 'рабочих дней') })}</small>` : '')
     return `<th>${span2(ca, cb)}${sub}</th>`
   }).join('')
   const begun = c.weeks.filter(w => w.from <= c.today)
@@ -705,10 +746,14 @@ function weeksTable(c: Ctx): string {
       }
       const go = w.done ? '' : t(' · неделя идёт')
       if (w.plan == null) {
-        r1.push(`<td class="c plain" data-tip="${esc(t('{who}, {week}: записали {n}, план записей не задан', { ...at, n: fmt(w.fact) }) + go)}"><b>${fmt(w.fact)}</b></td>`)
+        const none = !w.ndays && w.hol.length
+          ? t('{who}, {week}: записали {n}; рабочих дней нет — праздники, плана нет', { ...at, n: fmt(w.fact) })
+          : t('{who}, {week}: записали {n}, план записей не задан', { ...at, n: fmt(w.fact) })
+        r1.push(`<td class="c plain" data-tip="${esc(none + go)}"><b>${fmt(w.fact)}</b></td>`)
       } else {
         const st = pace(w.fact, w.plan, w.left)
-        const cut = w.start ? t(' · план урезан по дням с выхода') : w.partial ? t(' · неделя на стыке месяцев') : ''
+        const cut = (w.start ? t(' · план урезан по дням с выхода') : w.partial ? t(' · неделя на стыке месяцев') : '')
+          + (w.hol.length ? t(' · праздник {dates}: план за {days}', { dates: andList(w.hol.map(ddmm)), days: nbsp(w.ndays, 'рабочий день', 'рабочих дня', 'рабочих дней') }) : '')
         r1.push(`<td class="c ${cls(st[0])}" data-tip="${esc(t('{who}, {week}: записали {n} из плана {plan}', { ...at, n: fmt(w.fact), plan: fmt(w.plan) }) + cut + go)}">`
           + `<b>${fmt(w.fact)}</b><span class="of">/ ${fmt(w.plan)}</span>${mark(w.plan ? w.fact / w.plan : 0, null, false, st)}</td>`)
       }
@@ -909,7 +954,7 @@ function expertBlock(c: Ctx): string {
   const rows = s.weeks.map((w, i) => {
     const wd = wdays(i)
     const run = !w.done && !w.soon
-    const full = wd.filter(d => wday(d) < 5)
+    const full = wd.filter(d => c.wdSet.has(d))   // рабочие дни: праздник план не увеличивает
     const nwd = full.length
     const gone = full.filter(d => d <= c.today).length   // у идущей недели проведённое делится на дни по сегодня
     const left = full.filter(d => d >= c.today).length
@@ -1342,7 +1387,7 @@ function norms(c: Ctx): string {
       nrow(t('Продаж в неделю'), t('оплат'), expLive('salesWeek', 'sales_week', t('продаж в неделю'))),
       nrow(t('Конверсия в продажу'), t('оплат от проведённых, %'), expLive('conv', 'conv', t('конверсия в продажу')))]] as [string, string, string[]]] : []),
     ['pay', t('Оплата хантера, тенге'), [
-      nrow(t('Оклад за месяц'), t('полный — при норме разговора за все будни месяца; у нового 0, пока не впишут'),
+      nrow(t('Оклад за месяц'), t('полный — при норме разговора за все рабочие дни месяца; у нового 0, пока не впишут'),
         money2('base', t('оклад за месяц'))),
       nrow(t('За каждого, кто пришёл'), t('на консультацию по записи хантера'),
         money2('per', t('за каждого, кто пришёл'))),
@@ -1392,8 +1437,9 @@ function earnCard(c: Ctx, h: Person, grids: HvGrid[]): string {
   const gid = p.grid
   const grid = gid && gid !== '0' ? grids.find(g => g.id === gid) : undefined
   const wd = s.weekendDays
-  const dall = c.weekdays.length          // норма оклада — за все будни месяца, и в месяц прихода
+  const dall = c.weekdays.length          // норма оклада — за все рабочие дни месяца (без праздников), и в месяц прихода
   const planM = (p.talkMin || 0) * dall
+  const mhol = holidaysIn(c, c.r.days ?? [])
   const talk = s.talkTotal
   const share = planM ? Math.min(1, talk / planM) : 0
   const dplanM = (p.dials || 0) * dall
@@ -1433,7 +1479,12 @@ function earnCard(c: Ctx, h: Person, grids: HvGrid[]): string {
           why.push(t('разговор там {a} вместо {b}', { a: hm(sp.fact), b: hm(talk) }))
         }
         if (sp.base != null && sp.base !== base) why.push(t('оклад там {a} вместо {b}', { a: fmt(sp.base), b: fmt(base) }))
-        if (sp.plan && Math.round(sp.plan) !== Math.round(planM)) why.push(t('норма разговора там {a} вместо {b}', { a: hm(sp.plan), b: hm(planM) }))
+        if (sp.plan && Math.round(sp.plan) !== Math.round(planM)) {
+          why.push(t('норма разговора там {a} вместо {b}', { a: hm(sp.plan), b: hm(planM) })
+            + (sp.days && sp.days !== dall && mhol.length
+              ? t(': лист считает {a}, праздник {dates} не вычтен', { a: nbsp(sp.days, 'рабочий день', 'рабочих дня', 'рабочих дней'), dates: andList(mhol.map(ddmm)) })
+              : ''))
+        }
       }
       cmp = `<div class="pay-cmp mgr" data-sheet="${sp.pay}"><div class="pay-cr"><span>${t('В листе отдела «К выплате»')}</span><b>${fmt(sp.pay)}</b></div>`
         + `<div class="pay-cd no-own" data-o="sdiff">${sdiffTxt(okl - sp.pay)}</div>`
@@ -1458,7 +1509,8 @@ function earnCard(c: Ctx, h: Person, grids: HvGrid[]): string {
     + `<b class="no-own" data-o="okl">${base ? fmt(okl) : '—'}</b></div>`
     + pmRow('d', t('Наборы за месяц'), fmt(dfact), fmt(dplanM), dplanM ? dfact / dplanM : 0)
     + pmRow('t', t('Разговор за месяц'), hm(talk), hm(planM), planM ? talk / planM : 0)
-    + `<div class="pay-n">${t('Норма — {n}.', { n: nbsp(dall, 'будний день', 'будних дня', 'будних дней') })} `
+    + `<div class="pay-n">${t('Норма — {n}.', { n: nbsp(dall, 'рабочий день', 'рабочих дня', 'рабочих дней') })} `
+    + (mhol.length ? t(mhol.length > 1 ? 'Праздники {dates} в норму не входят.' : 'Праздник {dates} в норму не входит.', { dates: andList(mhol.map(ddmm)) }) + ' ' : '')
     + (wd
       ? t('В факт вошли и звонки в выходные: {n}.', { n: nbsp(wd, 'день', 'дня', 'дней') })
       : t('Звонки в выходные тоже идут в факт, за {mon} их не было.', { mon: c.mon }))
@@ -1521,12 +1573,12 @@ function method(c: Ctx): string {
   const items = [
     t('Звонки — записи телефонии из таблицы звонков; записи, пришедшие и предоплаты — «Итоги» таблицы собеседований, раздел «По хантерам»{zap}.', { zap: zapli }),
     t('Набор — исходящий звонок или принятый входящий, из которых вычтены сброшенные самим сотрудником до ответа, плюс звонки по WhatsApp. Вторая цифра в клетке — сколько из них дошли до телефона клиента: без звонков, оборванных ошибкой связи, кодом оператора или запретом.'),
-    t('Наборы, разговор и часы в карточке — по вчерашний день включительно: сегодняшний день не входит ни в план, ни в факт, пока не закончится. Норма — за прошедшие будние дни, с первого рабочего дня человека. Работа в выходной — отработка: её цифры прибавляются к будним, а делится всё на число будней; плана на выходные нет. Сегодняшние цифры — в таблицах по дням.'),
+    t('Наборы, разговор и часы в карточке — по вчерашний день включительно: сегодняшний день не входит ни в план, ни в факт, пока не закончится. Норма — за прошедшие рабочие дни (будни без праздников), с первого рабочего дня человека. Работа в выходной или праздник — отработка: её цифры прибавляются к рабочим дням, а делится всё на их число; плана на выходные и праздники нет. Сегодняшние цифры — в таблицах по дням.'),
     t('День сбоя телефонии остаётся в плане и в оценке: недобор хантер добирает в другие дни. В этом месяце: {list}.', { list: fails || t('нет') }),
     t('Записи и доходимость — на текущий момент, по тем же числам, что таблица собеседований: идущая неделя считается целиком, вместе с записями на её оставшиеся дни. Пока неделя идёт, цвет показывает отставание только за прошедшие дни, а консультации, время которых ещё не наступило, не портят доходимость.'),
     t('Неделя записей — по дате консультации, с понедельника по субботу, как в «Итогах». Первая неделя новенького урезает план по дням с выхода.'),
     t('Звонки по WhatsApp телефония не видит, их вносят руками. Они идут в факт: в наборы, в разговоры и в их минуты. Время звонка у них не записывается, поэтому в часы с работой и в перерыв они не попадают. Строка листа месяца «Наборы без сброса» WhatsApp не включает, поэтому наборы на странице больше неё. В этом месяце: {list}.', { list: wa || t('нет') }),
-    t('Заработок — оклад, умноженный на долю нормы разговора за месяц (не больше 100%; разговор вместе с WhatsApp), плюс ставка за каждого, кто пришёл на консультацию по записи хантера, плюс бонус по сетке за каждую неделю. Норма месяца — дневная норма, умноженная на все будние дни месяца, и у новенького тоже. В заработок за месяц идут только его дни: неделя на стыке месяцев делится по границе месяца. Наборы в карточке — план и факт работы, на сумму не влияют.'),
+    t('Заработок — оклад, умноженный на долю нормы разговора за месяц (не больше 100%; разговор вместе с WhatsApp), плюс ставка за каждого, кто пришёл на консультацию по записи хантера, плюс бонус по сетке за каждую неделю. Норма месяца — дневная норма, умноженная на все рабочие дни месяца по производственному календарю (праздники и перенесённые выходные не входят), и у новенького тоже. В заработок за месяц идут только его дни: неделя на стыке месяцев делится по границе месяца. Наборы в карточке — план и факт работы, на сумму не влияют.'),
     t('Оклад сверяется с листом месяца таблицы звонков (блок «План и факт», строка «К выплате» — там только оклад). Формула та же, разговор — исходящие, принятые входящие и WhatsApp, как там. Если суммы разойдутся, руководитель видит в карточке обе и причину: другой разговор, другой оклад или другая норма.'),
     t('Час с работой — {rule}: исходящих без сброса и принятых входящих. Перерыв — время от первого звонка до последнего, делённое на число промежутков между исходящими; за неделю и месяц — среднее по дням. Так считает лист месяца.', { rule: hourRule }),
   ]
@@ -1899,7 +1951,7 @@ export function renderHunters2(report: HunterReport, today: string, nb?: NbData 
     `<section><h2>${title}</h2><p class="lead">${lead}</p>${has ? heat(c, kind) + heatLegend(c, kind) : none}</section>`
   return main(c)
     + `<section><h2>${t('План и факт за месяц')}</h2><p class="lead">${c.today > c.last || c.today <= c.first ? ''
-      : `${t('Наборы, разговор и часы — по вчерашний день, {date}: сегодня не входит ни в план, ни в факт. Записи и пришедшие — на текущий момент.', { date: ddmm(addDays(c.today, -1)) })} `}${t('Норма спрашивается за каждый прошедший будний день, включая день сбоя телефонии: недобор хантер добирает в другие дни. Черта на полосе — 100% плана.')}</p>`
+      : `${t('Наборы, разговор и часы — по вчерашний день, {date}: сегодня не входит ни в план, ни в факт. Записи и пришедшие — на текущий момент.', { date: ddmm(addDays(c.today, -1)) })} `}${t('Норма спрашивается за каждый прошедший рабочий день, включая день сбоя телефонии: недобор хантер добирает в другие дни. Черта на полосе — 100% плана.')}</p>`
     + (has ? `<div class="cards pf">${c.hunters.map(h => card(c, h)).join('')}</div>` : none) + '</section>'
     + heatSec(t('Наборы по дням'), t('Сколько наборов хантер сделал за каждый день месяца против дневной нормы, выходные тоже. Наведите на клетку — там разбивка звонков за день.'), 'dials')
     + heatSec(t('Время разговора по дням'), t('Сколько минут хантер проговорил с клиентами за день, часы:минуты, против дневной нормы.'), 'talk')

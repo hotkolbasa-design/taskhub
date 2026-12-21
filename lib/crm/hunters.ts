@@ -5,6 +5,7 @@ import { computePay, DEFAULT_PAY } from './hunter-pay'
 import { readSnapshot, writeSnapshot } from './snapshots'
 import { readCallsCopy, saveCallsCopy, hasMonthCalls, type CallsRaw } from './calls-copy'
 import { serialToDateKey } from './utils'
+import { isWorkday } from '@/lib/utils/work-calendar'
 import type {
   ExpertCard, HunterCandidate, HunterCard, HunterDayStat, HunterNorm, HunterReport, HunterWeek,
 } from './types'
@@ -39,10 +40,6 @@ export const num = (v: unknown): number => {
   const n = Number(String(v ?? '').replace('%', '').replace(',', '.').trim())
   return Number.isFinite(n) ? n : 0
 }
-export const isWeekend = (iso: string) => {
-  const wd = new Date(iso + 'T00:00:00Z').getUTCDay()
-  return wd === 0 || wd === 6
-}
 const median = (a: number[]): number | null => {
   if (!a.length) return null
   const s = [...a].sort((x, y) => x - y)
@@ -50,7 +47,7 @@ const median = (a: number[]): number | null => {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2
 }
 
-/** Недельный план на неделю, которую человек отработал не целиком: пропорционально будним дням. */
+/** Недельный план на неделю, где меньше пяти рабочих дней (стык месяцев, выход, праздник): пропорционально рабочим дням. */
 // план недели целый: в отчёте записи и проведённые — только целые, «2 / 2 · 111 %» от плана 1,8 сбивает
 const weekPlan = (perWeek: number, ndays: number) => Math.round(perWeek * ndays / 5)
 
@@ -271,7 +268,7 @@ async function readCallsLive(withUsers = false): Promise<CallsRaw> {
 export async function computeHunters(monthKey: string, raw?: CallsRaw): Promise<HunterReport> {
   const today = todayAlmaty()
   const days = monthDays(monthKey)
-  const weekdays = days.filter(d => !isWeekend(d))
+  const weekdays = days.filter(isWorkday)   // производственный календарь РК: без праздников
 
   const hunterList = await getHunters()
   const names = new Set(hunterList.map(h => h.name))
@@ -388,7 +385,7 @@ export async function computeHunters(monthKey: string, raw?: CallsRaw): Promise<
       }
       const w = waDays[date]
       if (w) Object.assign(base, { waN: w.n, waMin: w.min, waTalks: w.talks, waTalks60: w.talks60 })
-      base.evaluable = !isWeekend(date) && date < today && !(date in norms.except)
+      base.evaluable = isWorkday(date) && date < today && !(date in norms.except)
         && (!norm.firstDay || date >= norm.firstDay)
       return base
     })
@@ -405,7 +402,7 @@ export async function computeHunters(monthKey: string, raw?: CallsRaw): Promise<
         if (iso > w.to) break
         weekDays.push(iso)
       }
-      const inMonth = weekDays.filter(d => d.startsWith(monthKey) && !isWeekend(d))
+      const inMonth = weekDays.filter(d => d.startsWith(monthKey) && isWorkday(d))
       const worked = inMonth.filter(d => !norm.firstDay || d >= norm.firstDay)
       const roles = settings[h.name]?.roles
       const perWeek = roles?.bookDay ? roles.bookDay * 5 : (roles?.bookWeek ?? 0)
@@ -415,7 +412,7 @@ export async function computeHunters(monthKey: string, raw?: CallsRaw): Promise<
         plan: worked.length ? weekPlan(perWeek, worked.length) : null,
         done: w.to < today,
         ndays: worked.length,
-        partial: inMonth.length < 5,
+        partial: weekDays.some(d => !d.startsWith(monthKey) && new Date(d + 'T00:00:00Z').getUTCDay() % 6 !== 0),
         held: itogi.value('По хантерам', short, 'проведено', i),
         heldPlan: worked.length && roles?.heldWeek ? weekPlan(roles.heldWeek, worked.length) : null,
       }
@@ -435,7 +432,7 @@ export async function computeHunters(monthKey: string, raw?: CallsRaw): Promise<
       officialTotal: sum(d => d.official), realTotal: sum(d => d.real),
       talkTotalMin: talkSecTotal / 60,
       talksTotal: sum(d => d.talks), talks60Total: sum(d => d.talks60),
-      weekendDays: dayStats.filter(d => isWeekend(d.date) && d.out > 0).length,
+      weekendDays: dayStats.filter(d => !isWorkday(d.date) && d.out > 0).length,
       groups: groups.get(h.name) ?? { talk: 0, self: 0, err: 0, miss: 0 },
       errNums: errNums.size,
       errTop: errNums.size ? Math.max(...errNums.values()) : 0,

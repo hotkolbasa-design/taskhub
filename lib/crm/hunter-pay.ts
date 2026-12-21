@@ -1,4 +1,5 @@
 import type { HunterCard, HunterPay, HunterPayResult, HunterRoles } from './types'
+import { isWorkday } from '@/lib/utils/work-calendar'
 
 // Ставки по умолчанию — нули: условия оплаты задаются в разделе и живут в таблице,
 // в коде их держать нельзя (репозиторий открытый)
@@ -18,15 +19,12 @@ type PayBase = Pick<HunterCard,
   | 'talkTotalMin' | 'wa' | 'norm' | 'days'>
 
 /**
- * Норма разговора за месяц для оклада: минуты в будний день × все будни месяца.
+ * Норма разговора за месяц для оклада: минуты в рабочий день × все рабочие дни месяца по
+ * производственному календарю (праздник не рабочий день и норму не увеличивает).
  * Новенькому так же, без поправки на дату выхода, и дни вне оценки не вычитаются.
  */
 export function talkNormMonth(card: Pick<HunterCard, 'norm' | 'days'>): number {
-  const weekdays = card.days.filter(d => {
-    const wd = new Date(d.date + 'T00:00:00Z').getUTCDay()
-    return wd !== 0 && wd !== 6
-  }).length
-  return card.norm.talkMin * weekdays
+  return card.norm.talkMin * card.days.filter(d => isWorkday(d.date)).length
 }
 
 /**
