@@ -1121,7 +1121,7 @@ function datePk(col: Col, d: string, role: 'start' | 'end' | 'offFrom', ph: stri
   const aria = esc(`${col.label}: ${label}`)
   return `<td><span class="pkw"><button type="button" class="ni pk pk-d" data-pick="date" data-role="${role}" data-x="${x}"${extra} `
     + `data-v="${esc(d)}" data-ph="${esc(ph)}" data-fk="${x}|${role}" aria-haspopup="dialog" aria-expanded="false" aria-label="${aria}">${CAL}`
-    + `<span class="pk-t${d ? '' : ' pk-ph'}">${d ? ddmmyyyy(d) : esc(ph)}</span></button>`
+    + `<span class="pk-t${d ? '' : ' pk-ph'}">${d ? (role === 'offFrom' ? ddmm(d) : ddmmyyyy(d)) : esc(ph)}</span></button>`
     + `<button type="button" class="pk-x" data-fk="${x}|${role}|x" aria-label="${esc(t('Очистить: {what}', { what: `${col.label}: ${label}` }))}"${d ? '' : ' hidden'}>×</button></span></td>`
 }
 

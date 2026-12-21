@@ -5,7 +5,7 @@
 import type { Hunter, HunterReport, HvGrid, HvPersonCfg } from '@/lib/crm/types'
 import type { HvPatch } from '@/lib/crm/hunters-v2'
 import { barWidth, esc, fmt, gridCardHtml, gridRowHtml, hm, mark, offLabel, renderHunters2, status } from '@/lib/crm/hunters-v2-view'
-import { plural, t } from '@/lib/i18n'
+import { numericDate, plural, t } from '@/lib/i18n'
 import { rkName } from '@/lib/utils/work-calendar'
 
 export type Hv2Ctx = {
@@ -105,7 +105,8 @@ export function attachHunters2(root: HTMLElement, ctx: Hv2Ctx): () => void {
     const tx = btn.querySelector('.pk-t')
     if (tx) {
       const p = v.split('-')
-      tx.textContent = v ? `${p[2]}.${p[1]}.${p[0]}` : btn.dataset.ph ?? ''
+      const yr = btn.dataset.role !== 'offFrom'   // «график действует с» — всегда в показанном месяце, год лишний
+      tx.textContent = v ? numericDate(`${p[2]}.${p[1]}${yr ? `.${p[0]}` : ''}`, new Date(`${v}T00:00:00Z`), yr, true) : btn.dataset.ph ?? ''
       tx.classList.toggle('pk-ph', !v)
     }
     const x = btn.parentElement?.querySelector<HTMLElement>('.pk-x')
