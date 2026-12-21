@@ -2,9 +2,9 @@
 // без DOM и сети: те же данные дают ту же разметку, поэтому после каждой правки страницу можно перерисовать
 // целиком, а поведение (components/crm/hunters-v2-behaviour.ts) навесить заново.
 import type { HunterCard, HunterReport, HvExpert, HvGrid, HvLink, HvPersonCfg, NbData, NbFunnel, NbGender, NbGroup, NbHunter } from './types'
-import { HV_DEFAULT, expertsOf, normFallback, resolveGrids, resolvePerson, worksInMonth } from './hunters-v2-cfg'
+import { HV_DEFAULT, expertsOf, normFallback, resolveGrids, resolvePerson, schedOf, worksInMonth } from './hunters-v2-cfg'
 import { LOCALE, numericDate, plural, t } from '@/lib/i18n'
-import { DEFAULT_OFF, isWorkday, normOff, rkHolidays, type Holidays } from '@/lib/utils/work-calendar'
+import { DEFAULT_OFF, isOffDay, isWorkday, normOff, perWeekOn, rkHolidays, type Holidays, type Sched, type WorkSched } from '@/lib/utils/work-calendar'
 
 // ── форматирование ────────────────────────────────────────────────────────────────
 
@@ -157,17 +157,24 @@ type Plan = {
   base: number | null; per: number | null; grid: string
   off: number[]                         // выходные дни недели по его графику: 0 — пн … 6 — вс
   perWeek: number                       // рабочих дней в его неделе: план недели ÷ на них
+  sched: WorkSched                      // график по дням: если сменился посреди месяца, до from — prev
+  prev: number[] | null; from: string | null
 }
 
-function planOf(c: HvPersonCfg): Plan {
+/** План записей на этот день: недельный делится на рабочие дни недели по графику, который действовал в этот день. */
+const bookDayOn = (p: Plan, d: string) => (p.book == null ? 0 : p.daily ? p.book : p.book / perWeekOn(p.sched, d))
+
+function planOf(c: HvPersonCfg, ws?: WorkSched): Plan {
   const dayStart = c.dayStart ?? HV_DEFAULT.dayStart!
   const dayEnd = c.dayEnd ?? HV_DEFAULT.dayEnd!
   const h0 = Math.floor(dayStart / 60)
   const h1 = Math.max(h0, Math.ceil(dayEnd / 60))
   const daily = c.bookUnit === 'day'
   const book = pos(c.book)
-  const off = normOff(c.off) ?? [...DEFAULT_OFF]
+  const off = normOff(ws?.off ?? c.off) ?? [...DEFAULT_OFF]
   const perWeek = 7 - off.length
+  const prev = ws?.prev && ws.from ? [...ws.prev] : null
+  const from = prev ? ws!.from! : null
   return {
     dials: pos(c.dials), talkMin: pos(c.talkMin), hours: pos(c.hours),
     perHour: pos(c.perHour) ?? HV_DEFAULT.perHour!,
@@ -178,7 +185,8 @@ function planOf(c: HvPersonCfg): Plan {
     held: pos(c.heldPct) == null ? null : c.heldPct! / 100,
     expBook: pos(c.expBook), conduct: parseConduct(c.conduct), salesWeek: pos(c.salesWeek), conv: pos(c.conv),
     base: c.base ?? null, per: c.per ?? null, grid: c.grid ?? '',
-    off, perWeek,
+    off, perWeek, prev, from,
+    sched: { off, prev, from },
   }
 }
 
@@ -230,6 +238,8 @@ type Week = {
   done: boolean; works: boolean          // works — хотя бы один его рабочий по графику день недели в месяце
   plan: number | null                     // план записей по его рабочим дням; null — план не задан или не работал
   ndays: number; partial: boolean; start: boolean
+  all: number                             // рабочих дней во всей неделе по его графику, с праздниками
+  mix: boolean                            // в эту неделю сменился график
   hol: string[]                           // праздники недели внутри месяца: план без них
   fact: number; held: number; prepay: number
   soon: boolean                           // ещё не началась
@@ -287,7 +297,7 @@ type Ctx = {
 }
 
 /** Праздники среди дней — их руководители отмечают в настройках месяца; с графиком — только выпавшие на его рабочие дни. */
-const holidaysIn = (c: Ctx, days: string[], off?: readonly number[]) => days.filter(d => d in c.hol && !off?.includes(wday(d)))
+const holidaysIn = (c: Ctx, days: string[], s?: Sched) => days.filter(d => d in c.hol && !(s && isOffDay(d, s)))
 
 /** «16.12 — День Независимости»; праздник без названия — одна дата. */
 function holText(c: Ctx, d: string): string {
@@ -318,8 +328,10 @@ function statOf(c: Ctx, h: Omit<Person, 's' | 'ev'>): { s: Stat; ev: string[] } 
   const weeks: Week[] = c.weeks.map((w, i) => {
     const inM = (x: string) => c.first <= x && x <= c.last
     const emp = (x: string) => h.start <= x && x <= h.end
-    const d7 = [0, 1, 2, 3, 4, 5, 6].map(k => addDays(w.from, k)).filter(inM)
-    const sched = d7.filter(x => !p.off.includes(wday(x)))   // дни недели по его графику, с праздниками
+    const a7 = [0, 1, 2, 3, 4, 5, 6].map(k => addDays(w.from, k))
+    const d7 = a7.filter(inM)
+    const all = a7.filter(x => !isOffDay(x, p.sched)).length   // рабочих дней во всей неделе по его графику
+    const sched = d7.filter(x => !isOffDay(x, p.sched))   // дни недели по его графику, с праздниками
     // план — по его рабочим дням недели: праздник уменьшает, у кого суббота рабочая — она в плане
     const full = d7.filter(x => h.wdSet.has(x))
     const work = full.filter(emp)
@@ -330,12 +342,13 @@ function statOf(c: Ctx, h: Omit<Person, 's' | 'ev'>): { s: Stat; ev: string[] } 
     return {
       label: span2(ca, cb), from: w.from, to: w.to, ca, cb,
       done, works: sched.some(emp) || work.length > 0,
-      plan: work.length && p.bookWeek != null ? p.bookWeek * work.length / p.perWeek : null,
-      ndays: work.length, partial: sched.length < p.perWeek, start: work.length < full.length,
-      hol: holidaysIn(c, d7, p.off),
+      plan: work.length && p.bookWeek != null ? work.reduce((a, x) => a + bookDayOn(p, x), 0) : null,
+      ndays: work.length, all, partial: sched.length < all, start: work.length < full.length,
+      mix: !!p.from && a7[0] < p.from && p.from <= a7[6],
+      hol: holidaysIn(c, d7, p.sched),
       fact: ww?.fact || 0, held: ww?.held || 0, prepay: ww?.prepay || 0,
       soon: ca > c.today,
-      left: (p.bookDay || 0) * work.filter(x => x >= c.today).length,
+      left: work.filter(x => x >= c.today).reduce((a, x) => a + bookDayOn(p, x), 0),
       ahead: done ? 0 : ww?.ahead || 0,
     }
   })
@@ -406,9 +419,10 @@ function buildCtx(r: HunterReport, today: string): Ctx {
   for (const { name } of r.roster ?? []) {
     if (!worksInMonth(r.cfg, name, first, last)) continue
     const card = (r.hunters ?? []).find(h => h.name === name)
-    const p = planOf(resolvePerson(r.cfg, mk, name, normFallback(card?.norm)))
-    // его рабочие дни — по его графику выходных: у кого-то суббота рабочая, у кого-то воскресенье
-    const wd = days.length && r.cfg ? days.filter(d => isWorkday(d, hol, p.off)) : weekdays
+    const p = planOf(resolvePerson(r.cfg, mk, name, normFallback(card?.norm)), schedOf(r.cfg, mk, name))
+    // его рабочие дни — по его графику выходных: у кого-то суббота рабочая, у кого-то воскресенье;
+    // график сменился посреди месяца — до даты смены по прежнему
+    const wd = days.length && r.cfg ? days.filter(d => isWorkday(d, hol, p.sched)) : weekdays
     const dt = r.cfg?.dates[name]
     const startSet = dt?.start || null
     const endSet = dt?.end || null
@@ -481,9 +495,11 @@ function card(c: Ctx, h: Person): string {
     pnote = t('план {n} в неделю', { n: num1(p.bookWeek!) })
     // неполная неделя — на стыке месяцев или с первого рабочего дня: план по его рабочим дням в ней, числом
     for (const w of wl) {
-      if (!w.plan || w.ndays >= p.perWeek) continue
+      if (!w.plan || (w.ndays >= w.all && !w.mix)) continue
       const hol = w.hol.length ? t(', праздник {dates}', { dates: andList(w.hol.map(ddmm)) }) : ''
-      pnote += t(', за {week} — {plan} ({days} из {all}{hol})', { week: w.label, plan: fmt(w.plan), days: nbsp(w.ndays, 'рабочий день', 'рабочих дня', 'рабочих дней'), all: p.perWeek, hol })
+      pnote += w.mix
+        ? t(', за {week} — {plan}: с {date} новый график{hol}', { week: w.label, plan: fmt(w.plan), date: ddmm(p.from!), hol })
+        : t(', за {week} — {plan} ({days} из {all}{hol})', { week: w.label, plan: fmt(w.plan), days: nbsp(w.ndays, 'рабочий день', 'рабочих дня', 'рабочих дней'), all: w.all, hol })
     }
   }
   if (s.bookNext) pnote += t('; записей на следующие недели: {n}', { n: fmt(s.bookNext) })
@@ -660,7 +676,8 @@ function heat(c: Ctx, kind: Kind): string {
         + `<span class="av-s"><span>${t('норма')}<br>${t('не задана')}</span></span></span>${brkT}</div></td>`)
     }
     const goalTxt = goal == null ? '' : kind === 'dials' ? fmt(goal) : kind === 'talk' ? hm(goal) : t('{n} из {span}', { n: num1(goal), span: p.span })
-    const offTip = offOwn(p.off) ? ` data-tip="${esc(t('{who}: выходные — {days}', { who: h.short, days: offLabel(p.off) }))}"` : ''
+    const offTip = p.from ? ` data-tip="${esc(t('{who}: выходные — {days} с {date}, до этого — {prev}', { who: h.short, days: offLabel(p.off), date: ddmm(p.from), prev: offLabel(p.prev!) }))}"`
+      : offOwn(p.off) ? ` data-tip="${esc(t('{who}: выходные — {days}', { who: h.short, days: offLabel(p.off) }))}"` : ''
     return `<tr><th class="who"${offTip}>${who}<small>${goal ? t('норма {goal}', { goal: goalTxt }) : t('без нормы')}</small></th>${cells.join('')}</tr>`
   })
   const colg = `<colgroup><col class="cw">${cols.map(d => (narrow(d) ? '<col class="we">' : hols.has(d) ? '<col class="hol">' : '<col>')).join('')}<col class="ca"></colgroup>`
@@ -724,11 +741,12 @@ function weeksTable(c: Ctx): string {
     const ca = w.from > c.first ? w.from : c.first
     const cb = w.to < c.last ? w.to : c.last
     const inM = (x: string) => c.first <= x && x <= c.last
-    const d7 = [0, 1, 2, 3, 4, 5, 6].map(k => addDays(w.from, k)).filter(inM)
+    const a7 = [0, 1, 2, 3, 4, 5, 6].map(k => addDays(w.from, k))
+    const d7 = a7.filter(inM)
     // неделя на стыке месяцев: в месяце не все дни чьего-то графика; число рабочих дней — если у всех одно
-    const hs = c.hunters.length ? c.hunters.map(h => ({ off: h.p.off, pw: h.p.perWeek, set: h.wdSet }))
-      : [{ off: [...DEFAULT_OFF], pw: 7 - DEFAULT_OFF.length, set: c.wdSet }]
-    const cross = hs.some(h => d7.filter(x => !h.off.includes(wday(x))).length < h.pw)
+    const hs: { s: Sched; set: Set<string> }[] = c.hunters.length ? c.hunters.map(h => ({ s: h.p.sched, set: h.wdSet }))
+      : [{ s: DEFAULT_OFF, set: c.wdSet }]
+    const cross = hs.some(h => a7.some(x => !inM(x) && !isOffDay(x, h.s)))
     const fulls = [...new Set(hs.map(h => d7.filter(x => h.set.has(x)).length))]
     const full = fulls.length === 1 ? fulls[0] : null
     const hol = holidaysIn(c, d7)
@@ -1098,10 +1116,10 @@ function inpOff(col: Col, label: string, ph: string): string {
   return `<td><input class="ni" type="text" value="" placeholder="${esc(ph)}" aria-label="${esc(`${col.label}: ${label}`)}" disabled></td>`
 }
 
-function datePk(col: Col, d: string, role: 'start' | 'end', ph: string, label: string): string {
+function datePk(col: Col, d: string, role: 'start' | 'end' | 'offFrom', ph: string, label: string, extra = ''): string {
   const x = esc(col.key)
   const aria = esc(`${col.label}: ${label}`)
-  return `<td><span class="pkw"><button type="button" class="ni pk pk-d" data-pick="date" data-role="${role}" data-x="${x}" `
+  return `<td><span class="pkw"><button type="button" class="ni pk pk-d" data-pick="date" data-role="${role}" data-x="${x}"${extra} `
     + `data-v="${esc(d)}" data-ph="${esc(ph)}" data-fk="${x}|${role}" aria-haspopup="dialog" aria-expanded="false" aria-label="${aria}">${CAL}`
     + `<span class="pk-t${d ? '' : ' pk-ph'}">${d ? ddmmyyyy(d) : esc(ph)}</span></button>`
     + `<button type="button" class="pk-x" data-fk="${x}|${role}|x" aria-label="${esc(t('Очистить: {what}', { what: `${col.label}: ${label}` }))}"${d ? '' : ' hidden'}>×</button></span></td>`
@@ -1239,7 +1257,9 @@ function myNorms(c: Ctx): string {
       big([[n(p.dials), t('наборов, с WhatsApp')], [p.talkMin ? hm(p.talkMin) : '—', t('разговора')]])
       + dl([
         [t('Рабочий день'), `${hm(p.dayStart)}–${hm(p.dayEnd)}`],
-        [t('Выходные дни'), offLabel(p.off)],
+        [t('Выходные дни'), p.from
+          ? t('{days} с {date}, до этого — {prev}', { days: offLabel(p.off), date: ddmm(p.from), prev: offLabel(p.prev!) })
+          : offLabel(p.off)],
         p.hours ? [t('Часов с работой'), fmt(p.hours)] : null,
         [t('Час засчитывается'), t('от {n} наборов', { n: p.perHour })],
         d?.start ? [t('Первый рабочий день'), ddmmyyyy(d.start)] : null,
@@ -1355,6 +1375,12 @@ function norms(c: Ctx): string {
         `<button type="button" data-v="${v}" data-fk="${x}|bookUnit|${v}" aria-pressed="${(v === 'day') === daily}">${tx}</button>`).join('')
       + '</span></span></td>'
   }
+  // с какой даты действует график месяца: выбрать можно только день этого месяца
+  const offFromCell: Cell = cl => {
+    if (!cl.h) return nna(t('не звонит'))
+    const d = c.r.cfg?.months[c.mk]?.people?.[cl.key]?.offFrom || ''
+    return datePk(cl, d, 'offFrom', t('С 1-го числа'), t('график действует с'), ` data-min="${c.first}" data-max="${c.last}"`)
+  }
   const offCell: Cell = cl => {
     if (!cl.h) return nna(t('не звонит'))
     const x = esc(cl.key)
@@ -1401,6 +1427,7 @@ function norms(c: Ctx): string {
       nrow(t('Наборов, чтобы час засчитался'), t('порог в час'), calls('perHour', t('наборов, чтобы час засчитался'))),
       nrow(t('Рабочий день'), t('с — до'), workDay),
       nrow(t('Выходные дни'), t('дни недели без плана; работа в них — отработка'), offCell),
+      nrow(t('График действует с'), t('с этого дня — выходные выше, до него — как в прошлом месяце'), offFromCell),
       nrow(t('Первый рабочий день'), t('с этого месяца человек в разделе; средние — с этого дня, норма для оклада — за весь месяц'),
         date2('start', t('С 1-го числа'), t('первый рабочий день'))),
       nrow(t('Последний рабочий день'), t('со следующего месяца человека в разделе нет; средние — по этот день, норма для оклада — за весь месяц'),
@@ -1492,7 +1519,7 @@ function earnCard(c: Ctx, h: Person, grids: HvGrid[]): string {
   const wd = s.weekendDays
   const dall = h.wd.length                // норма оклада — за все его рабочие дни месяца по графику (без праздников), и в месяц прихода
   const planM = (p.talkMin || 0) * dall
-  const mhol = holidaysIn(c, c.r.days ?? [], p.off)
+  const mhol = holidaysIn(c, c.r.days ?? [], p.sched)
   const talk = s.talkTotal
   const share = planM ? Math.min(1, talk / planM) : 0
   const dplanM = (p.dials || 0) * dall
@@ -1534,7 +1561,7 @@ function earnCard(c: Ctx, h: Person, grids: HvGrid[]): string {
         if (sp.base != null && sp.base !== base) why.push(t('оклад там {a} вместо {b}', { a: fmt(sp.base), b: fmt(base) }))
         if (sp.plan && Math.round(sp.plan) !== Math.round(planM)) {
           why.push(t('норма разговора там {a} вместо {b}', { a: hm(sp.plan), b: hm(planM) })
-            + (sp.days && sp.days !== dall && offOwn(p.off)
+            + (sp.days && sp.days !== dall && (offOwn(p.off) || (p.prev && offOwn(p.prev)))
               ? t(': лист считает {a} — по графику с выходными в сб и вс', { a: nbsp(sp.days, 'рабочий день', 'рабочих дня', 'рабочих дней') })
               : sp.days && sp.days !== dall && mhol.length
                 ? t(': лист считает {a}, праздник {dates} не вычтен', { a: nbsp(sp.days, 'рабочий день', 'рабочих дня', 'рабочих дней'), dates: andList(mhol.map(ddmm)) })

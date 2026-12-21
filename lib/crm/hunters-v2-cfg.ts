@@ -1,6 +1,7 @@
 // Нормы и условия оплаты раздела «Хантеры» (v2) по месяцам. Поле, заданное в месяце, действует на весь
 // этот месяц и на следующие, пока его не поменяют; прошлые месяцы при этом не пересчитываются.
 import type { HunterNorm, HvConfig, HvExpert, HvExtras, HvGrid, HvPersonCfg } from './types'
+import { DEFAULT_OFF, normOff, type WorkSched } from '@/lib/utils/work-calendar'
 
 /** Нормы, когда для человека ничего не задано: так считает отдел (лист месяца звонков задаёт свои). */
 export const HV_DEFAULT: HvPersonCfg = {
@@ -54,6 +55,23 @@ export function resolvePerson(cfg: HvConfig | undefined, monthKey: string, name:
     if (v !== undefined) (out as Record<string, unknown>)[f] = v
   }
   return out
+}
+
+const prevMonth = (mk: string) => {
+  const [y, m] = mk.split('-').map(Number)
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`
+}
+
+/**
+ * График выходных человека на месяц. График месяца действует с даты offFrom, если её задали в этом месяце;
+ * до неё — график прошлого месяца. Дата не переносится: в следующем месяце график действует с 1-го числа.
+ */
+export function schedOf(cfg: HvConfig | undefined, monthKey: string, name: string): WorkSched {
+  const off = normOff(resolvePerson(cfg, monthKey, name).off) ?? [...DEFAULT_OFF]
+  const from = cfg?.months[monthKey]?.people?.[name]?.offFrom
+  if (!from || !from.startsWith(monthKey) || from <= `${monthKey}-01`) return { off }
+  const prev = normOff(resolvePerson(cfg, prevMonth(monthKey), name).off) ?? [...DEFAULT_OFF]
+  return prev.join(',') === off.join(',') ? { off } : { off, prev, from }
 }
 
 /** Где поле задано: в этом месяце, унаследовано из прошлого или не задано (значение по умолчанию). */

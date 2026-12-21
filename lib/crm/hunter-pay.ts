@@ -1,5 +1,5 @@
 import type { HunterCard, HunterPay, HunterPayResult, HunterRoles } from './types'
-import { isWorkday, type Holidays } from '@/lib/utils/work-calendar'
+import { isWorkday, type Holidays, type Sched } from '@/lib/utils/work-calendar'
 
 // Ставки по умолчанию — нули: условия оплаты задаются в разделе и живут в таблице,
 // в коде их держать нельзя (репозиторий открытый)
@@ -20,10 +20,11 @@ type PayBase = Pick<HunterCard,
 
 /**
  * Норма разговора за месяц для оклада: минуты в рабочий день × все рабочие дни месяца по графику хантера
+ * (график, сменившийся посреди месяца, — по дням: до даты смены прежний)
  * (праздник, отмеченный руководителями в настройках месяца, не рабочий день и норму не увеличивает).
  * Новенькому так же, без поправки на дату выхода, и дни вне оценки не вычитаются.
  */
-export function talkNormMonth(card: Pick<HunterCard, 'norm' | 'days'>, hol?: Holidays, off?: readonly number[]): number {
+export function talkNormMonth(card: Pick<HunterCard, 'norm' | 'days'>, hol?: Holidays, off?: Sched): number {
   return card.norm.talkMin * card.days.filter(d => isWorkday(d.date, hol, off)).length
 }
 
@@ -34,7 +35,7 @@ export function talkNormMonth(card: Pick<HunterCard, 'norm' | 'days'>, hol?: Hol
  * Оклад — пропорционально разговору: MIN(оклад, оклад × факт ÷ норма). Факт — телефония
  * и WhatsApp за весь месяц, выходные тоже; норма — talkNormMonth.
  */
-export function computePay(card: PayBase, pay: HunterPay, hol?: Holidays, off?: readonly number[]): HunterPayResult {
+export function computePay(card: PayBase, pay: HunterPay, hol?: Holidays, off?: Sched): HunterPayResult {
   const dials = pay.dialSource === 'real' ? card.realTotal : card.officialTotal
   const normDays = pay.dialSource === 'real' ? card.realOk : card.officialOk
   const talkFact = card.talkTotalMin + (card.wa?.minutes ?? 0)

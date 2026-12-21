@@ -1,6 +1,6 @@
 /**
  * Рабочие дни: дни недели по графику человека (по умолчанию пн–пт; выходные дни недели у каждого хантера
- * задают руководители, HvPersonCfg.off) без праздников, которые руководители отметили в настройках
+ * задают руководители, HvPersonCfg.off, и с какой даты месяца график действует — offFrom) без праздников, которые руководители отметили в настройках
  * раздела «Хантеры» (HvConfig.months[месяц].holidays). Сами по себе праздники не вычитаются.
  *
  * Ниже — производственный календарь Казахстана, только как подсказка «добавить праздник».
@@ -71,9 +71,29 @@ export function normOff(off: unknown): number[] | null {
   return out.length < 7 ? out : null
 }
 
+/**
+ * График выходных на месяц, сменившийся с даты: с from — off, до неё — prev (график прошлого месяца).
+ * Без from или prev — off весь месяц. Просто массив — тот же график без смены.
+ */
+export type WorkSched = { off: readonly number[]; prev?: readonly number[] | null; from?: string | null }
+export type Sched = readonly number[] | WorkSched
+
+/** Выходные дни недели, которые действуют в этот день. */
+export function offOn(s: Sched | undefined, iso: string): readonly number[] {
+  if (!s) return DEFAULT_OFF
+  if (!('off' in s)) return s
+  return s.from && s.prev && iso < s.from ? s.prev : s.off
+}
+
+/** Выходной по графику (праздники не в счёт). */
+export const isOffDay = (iso: string, s?: Sched) => offOn(s, iso).includes(dow(iso))
+
+/** Рабочих дней в неделе по графику, который действует в этот день. */
+export const perWeekOn = (s: Sched | undefined, iso: string) => Math.max(1, 7 - offOn(s, iso).length)
+
 /** Рабочий день: не выходной по графику и не отмеченный праздником. */
-export function isWorkday(iso: string, hol?: Holidays, off: readonly number[] = DEFAULT_OFF): boolean {
-  return !off.includes(dow(iso)) && !(hol && iso in hol)
+export function isWorkday(iso: string, hol?: Holidays, s: Sched = DEFAULT_OFF): boolean {
+  return !isOffDay(iso, s) && !(hol && iso in hol)
 }
 
 /** Праздники и перенесённые выходные месяца по календарю РК, выпавшие на будни: подсказка для настройки. */

@@ -396,6 +396,11 @@ export async function patchHunterConfig(patch: HvPatch): Promise<HvConfig> {
       for (const [name, fields] of Object.entries(patch.people)) {
         const f = { ...fields }
         if ('off' in f) { const o = normOff(f.off); if (o) f.off = o; else delete f.off }
+        // дата смены графика — только внутри этого месяца; пусто — график с 1-го числа
+        if ('offFrom' in f) {
+          const d = f.offFrom
+          f.offFrom = typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && d.startsWith(patch.month) && !d.endsWith('-01') ? d : null
+        }
         m.people[name] = { ...(m.people[name] ?? {}), ...f }
       }
     }

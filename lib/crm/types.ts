@@ -410,6 +410,8 @@ export type HvPersonCfg = {
   per?: number | null          // хантеру: за каждого, кто пришёл на консультацию
   grid?: string                // хантеру: id сетки бонуса; '' — не выбрана, '0' — без бонуса
   off?: number[]               // хантеру: выходные дни недели, 0 — пн … 6 — вс; по умолчанию сб и вс
+  offFrom?: string | null      // хантеру: с какой даты месяца действует график off; до неё — график прошлого месяца.
+                               // Только в месяце, где задан, дальше не переносится; нет — с 1-го числа
 }
 
 export type HvGrid = { id: string; name: string; steps: { from: number | null; sum: number | null }[] }

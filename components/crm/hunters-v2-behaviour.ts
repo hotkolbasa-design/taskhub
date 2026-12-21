@@ -512,16 +512,21 @@ export function attachHunters2(root: HTMLElement, ctx: Hv2Ctx): () => void {
   const calHtml = (btn: HTMLElement, view: Date) => {
     const v = btn.dataset.v ?? ''
     const st = btn.dataset.role === 'start'
-    const ov = pair(btn, st ? 'end' : 'start')?.dataset.v ?? ''
+    // дата смены графика — только в пределах месяца (data-min, data-max), пары у неё нет
+    const lo = btn.dataset.min ?? ''
+    const hi = btn.dataset.max ?? ''
+    const ov = lo || hi ? '' : pair(btn, st ? 'end' : 'start')?.dataset.v ?? ''
     const y = view.getFullYear()
     const m = view.getMonth()
     const sd = (new Date(y, m, 1).getDay() + 6) % 7
     const rows = Math.ceil((sd + new Date(y, m + 1, 0).getDate()) / 7)
     const td = r.today
-    const bad = (s: string) => !!ov && (st ? s > ov : s < ov)
+    const bad = (s: string) => (!!lo && s < lo) || (!!hi && s > hi) || (!!ov && (st ? s > ov : s < ov))
+    const ym = (k: number) => iso(new Date(y, m + k, 1)).slice(0, 7)
+    const navOff = (k: number) => ((k < 0 ? lo && ym(k) < lo.slice(0, 7) : hi && ym(k) > hi.slice(0, 7)) ? ' disabled' : '')
     let h = `<div class="cal" role="dialog" aria-label="${esc(btn.getAttribute('aria-label'))}"><div class="cal-h">`
-      + `<button type="button" class="cal-nav" data-nav="-1" aria-label="${esc(t('Предыдущий месяц'))}">‹</button><b>${esc(t(MN[m]))} ${y}</b>`
-      + `<button type="button" class="cal-nav" data-nav="1" aria-label="${esc(t('Следующий месяц'))}">›</button></div><div class="cal-g">`
+      + `<button type="button" class="cal-nav" data-nav="-1"${navOff(-1)} aria-label="${esc(t('Предыдущий месяц'))}">‹</button><b>${esc(t(MN[m]))} ${y}</b>`
+      + `<button type="button" class="cal-nav" data-nav="1"${navOff(1)} aria-label="${esc(t('Следующий месяц'))}">›</button></div><div class="cal-g">`
     for (const w of WD) h += `<span class="cal-w">${esc(t(w))}</span>`
     for (let i = 0; i < rows * 7; i++) {
       const d = new Date(y, m, 1 - sd + i)
@@ -532,15 +537,23 @@ export function attachHunters2(root: HTMLElement, ctx: Hv2Ctx): () => void {
     return `${h}</div><div class="cal-f"><button type="button" data-clear>${esc(t('Очистить'))}</button>`
       + `<button type="button" class="today" data-today${bad(td) ? ' disabled' : ''}>${esc(t('Сегодня'))}</button></div></div>`
   }
-  const pickDate = (b: HTMLElement, v: string) => {
+  const pickDate = (b: HTMLElement, v0: string) => {
+    const role = b.dataset.role
+    // график с 1-го числа — то же, что без даты
+    const v = role === 'offFrom' && v0.endsWith('-01') ? '' : v0
     setDate(b, v)
     const fk = b.dataset.fk ?? ''
+    const x = b.dataset.x ?? ''
     drafts[fk] = v
-    commit('cfg', { patch: { dates: { [b.dataset.x ?? '']: { [b.dataset.role === 'end' ? 'end' : 'start']: v || null } } }, fks: [[fk, v]] })
+    commit('cfg', {
+      patch: role === 'offFrom' ? personPatch(x, { offFrom: v || null })
+        : { dates: { [x]: { [role === 'end' ? 'end' : 'start']: v || null } } },
+      fks: [[fk, v]],
+    })
   }
   const openDate = (b: HTMLElement) => {
-    const other = pair(b, b.dataset.role === 'start' ? 'end' : 'start')
-    const v = b.dataset.v || other?.dataset.v || ''
+    const other = b.dataset.min ? null : pair(b, b.dataset.role === 'start' ? 'end' : 'start')
+    const v = b.dataset.v || other?.dataset.v || (b.dataset.min && !(r.today >= b.dataset.min && r.today <= (b.dataset.max ?? '')) ? b.dataset.min : '')
     let view = v ? new Date(`${v}T00:00:00`) : new Date(`${r.today}T00:00:00`)
     view.setDate(1)
     open(b, calHtml(b, view), ev => {

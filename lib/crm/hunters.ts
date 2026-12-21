@@ -5,8 +5,8 @@ import { computePay, DEFAULT_PAY } from './hunter-pay'
 import { readSnapshot, writeSnapshot } from './snapshots'
 import { readCallsCopy, saveCallsCopy, hasMonthCalls, type CallsRaw } from './calls-copy'
 import { serialToDateKey } from './utils'
-import { DEFAULT_OFF, dow, isWorkday } from '@/lib/utils/work-calendar'
-import { resolvePerson } from './hunters-v2-cfg'
+import { isOffDay, isWorkday, perWeekOn, type Sched } from '@/lib/utils/work-calendar'
+import { schedOf } from './hunters-v2-cfg'
 import type {
   ExpertCard, HunterCandidate, HunterCard, HunterDayStat, HunterNorm, HunterReport, HunterWeek,
 } from './types'
@@ -50,8 +50,22 @@ const median = (a: number[]): number | null => {
 
 /** Недельный план на неделю, где меньше пяти рабочих дней (стык месяцев, выход, праздник): пропорционально рабочим дням. */
 // план недели целый: в отчёте записи и проведённые — только целые, «2 / 2 · 111 %» от плана 1,8 сбивает
-// pw — рабочих дней в неделе по графику хантера (по умолчанию 5)
-const weekPlan = (perWeek: number, ndays: number, pw = 5) => Math.round(perWeek * ndays / pw)
+// План недели — сумма по отработанным дням: план в день как есть, недельный — доля на день по графику,
+// который действовал в этот день (график может смениться посреди недели)
+const weekPlan = (days: string[], s: Sched, perDay: number, perWeek: number) =>
+  Math.round(days.reduce((sum, d) => sum + (perDay || perWeek / perWeekOn(s, d)), 0))
+
+/** Дни недели итогов: с понедельника по воскресенье, не дальше её последнего дня. */
+function weekDaysOf(w: { from: string; to: string }): string[] {
+  const out: string[] = []
+  for (let k = 0; k < 7; k++) {
+    const d = new Date(w.from + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + k)
+    const iso = d.toISOString().slice(0, 10)
+    if (iso > w.to) break
+    out.push(iso)
+  }
+  return out
+}
 
 export function monthDays(monthKey: string): string[] {
   const [y, m] = monthKey.split('-').map(Number)
@@ -370,9 +384,8 @@ export async function computeHunters(monthKey: string, raw?: CallsRaw): Promise<
     const norm = norms.byName[h.name] ?? { ...NORM_FALLBACK }
     const got = byName.get(h.name) ?? new Map<string, Agg>()
     const short = shortName(h.name)
-    // выходные дни недели у каждого хантера свои: их задают руководители в нормах месяца
-    const off = resolvePerson(cfg, monthKey, h.name).off ?? DEFAULT_OFF
-    const pw = Math.max(1, 7 - off.length)
+    // выходные дни недели у каждого хантера свои: их задают руководители в нормах месяца, с какой даты — тоже
+    const off = schedOf(cfg, monthKey, h.name)
 
     // Секунды за месяц — без округления по дням: по ним считается оклад, и сумма должна
     // сходиться с листом отдела до тенге
@@ -403,26 +416,19 @@ export async function computeHunters(monthKey: string, raw?: CallsRaw): Promise<
     const avg = (f: (d: HunterDayStat) => number) => (ev.length ? sum(f, ev) / ev.length : 0)
 
     const weeks: HunterWeek[] = itogi.weeks.map((w, i) => {
-      const weekDays: string[] = []
-      for (let k = 0; k < 7; k++) {
-        const d = new Date(w.from + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + k)
-        const iso = d.toISOString().slice(0, 10)
-        if (iso > w.to) break
-        weekDays.push(iso)
-      }
+      const weekDays = weekDaysOf(w)
       const inMonth = weekDays.filter(d => d.startsWith(monthKey) && isWorkday(d, hol, off))
       const worked = inMonth.filter(d => !norm.firstDay || d >= norm.firstDay)
       const roles = settings[h.name]?.roles
-      const perWeek = roles?.bookDay ? roles.bookDay * pw : (roles?.bookWeek ?? 0)
       return {
         label: w.label, from: w.from, to: w.to,
         fact: itogi.value('По хантерам', short, 'назначено', i),
-        plan: worked.length ? weekPlan(perWeek, worked.length, pw) : null,
+        plan: worked.length ? weekPlan(worked, off, roles?.bookDay ?? 0, roles?.bookWeek ?? 0) : null,
         done: w.to < today,
         ndays: worked.length,
-        partial: weekDays.some(d => !d.startsWith(monthKey) && !off.includes(dow(d))),
+        partial: weekDays.some(d => !d.startsWith(monthKey) && !isOffDay(d, off)),
         held: itogi.value('По хантерам', short, 'проведено', i),
-        heldPlan: worked.length && roles?.heldWeek ? weekPlan(roles.heldWeek, worked.length, pw) : null,
+        heldPlan: worked.length && roles?.heldWeek ? weekPlan(worked, off, 0, roles.heldWeek) : null,
       }
     })
 
@@ -591,15 +597,19 @@ async function withLiveSettings(report: HunterReport): Promise<HunterReport> {
       return { ...w, held: i < 0 ? 0 : itogi.value('По хантерам', h.short, 'проведено', i) }
     })
     if (!live) return { ...h, weeks: filled }
-    const off = resolvePerson(cfg, report.monthKey, h.name).off ?? DEFAULT_OFF
-    const pw = Math.max(1, 7 - off.length)
-    const perWeek = live.roles.bookDay ? live.roles.bookDay * pw : live.roles.bookWeek
-    // ndays — рабочие дни недели, которые человек отработал: они из снимка и не меняются
-    const weeks: HunterWeek[] = filled.map(w => ({
-      ...w,
-      plan: w.plan === null ? null : weekPlan(perWeek, w.ndays, pw),
-      heldPlan: w.plan === null || !live.roles.heldWeek ? null : weekPlan(live.roles.heldWeek, w.ndays, pw),
-    }))
+    const off = schedOf(cfg, report.monthKey, h.name)
+    // ndays — рабочие дни недели, которые человек отработал: они из снимка и не меняются. Сами дни —
+    // последние ndays рабочих дней недели в месяце (первый рабочий день отрезает начало недели)
+    const weeks: HunterWeek[] = filled.map(w => {
+      if (w.plan === null) return { ...w, heldPlan: null }
+      const work = weekDaysOf(w).filter(d => d.startsWith(report.monthKey) && isWorkday(d, hol, off))
+      const ds = w.ndays <= work.length ? work.slice(work.length - w.ndays) : [...work, ...Array<string>(w.ndays - work.length).fill(w.to)]
+      return {
+        ...w,
+        plan: weekPlan(ds, off, live.roles.bookDay, live.roles.bookWeek),
+        heldPlan: live.roles.heldWeek ? weekPlan(ds, off, 0, live.roles.heldWeek) : null,
+      }
+    })
     const card = {
       ...h, weeks,
       bookPlan: weeks.filter(w => w.done && w.plan !== null).reduce((sum, w) => sum + (w.plan ?? 0), 0),

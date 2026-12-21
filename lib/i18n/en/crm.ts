@@ -958,6 +958,11 @@ export const crm: Record<string, string> = {
   'дни недели без плана; работа в них — отработка': 'days of the week with no target; work on them counts as make-up work',
   'без выходных': 'no days off',
   '{who}: выходные — {days}': '{who}: days off — {days}',
+  '{who}: выходные — {days} с {date}, до этого — {prev}': '{who}: days off — {days} from {date}, before that — {prev}',
+  '{days} с {date}, до этого — {prev}': '{days} from {date}, before that — {prev}',
+  'График действует с': 'Schedule effective from',
+  'график действует с': 'schedule effective from',
+  'с этого дня — выходные выше, до него — как в прошлом месяце': 'from this day, the days off above apply; before it, last month\'s schedule',
   '{who}, {date}: выходной по своему графику': '{who}, {date}: day off on their schedule',
   ': лист считает {a} — по графику с выходными в сб и вс': ': the sheet counts {a} on a Sat–Sun weekend schedule',
   'Часов с работой': 'Active hours',
@@ -1191,6 +1196,7 @@ export const crm: Record<string, string> = {
   'Наборы, разговор и часы в карточке — по вчерашний день включительно: сегодняшний день не входит ни в план, ни в факт, пока не закончится. Норма — за прошедшие рабочие дни (будни без праздников), с первого рабочего дня человека. Работа в выходной или праздник — отработка: её цифры прибавляются к рабочим дням, а делится всё на их число; плана на выходные и праздники нет. Сегодняшние цифры — в таблицах по дням.':
     'Dials, talk time and hours in the card run through yesterday: today is in neither the target nor the actual until it ends. The target covers past working days (weekdays minus public holidays), starting from the person’s first working day. Work on a weekend or holiday is a make-up: it is added to the working days, and the total is divided by their number; there is no target for weekends and holidays. Today’s figures are in the daily tables.',
   ', за {week} — {plan} ({days} из {all}{hol})': ', {plan} for {week} ({days} of {all}{hol})',
+  ', за {week} — {plan}: с {date} новый график{hol}': ', {plan} for {week}: new schedule from {date}{hol}',
   '+ Добавить эксперта': '+ Add an expert',
   'Новый хантер появится здесь сам, под таблицей, — после первых звонков или записей. Нажмите «Добавить», затем выше заполните его столбец: нормы, первый рабочий день, оклад, ставку и сетку.':
     'A new hunter appears here automatically, below the table, after their first calls or bookings. Click “Add”, then fill in their column above: targets, first working day, base salary, rate and pay scale.',
