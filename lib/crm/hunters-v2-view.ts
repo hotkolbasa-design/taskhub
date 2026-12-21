@@ -571,7 +571,7 @@ function heat(c: Ctx, kind: Kind): string {
       if (we && (d > c.today || !workedOn(x))) {
         const tip = hols.has(d) ? t('{who}, {date}: праздник, нерабочий день', { who: h.short, date: holText(c, d) })
           : isWe(d) ? t('{who}, {date}: выходной', { who: h.short, date: ddmm(d) })
-            : t('{who}, {date}: выходной по его графику', { who: h.short, date: ddmm(d) })
+            : t('{who}, {date}: выходной по своему графику', { who: h.short, date: ddmm(d) })
         return `<td class="c we" data-tip="${esc(tip)}">${t('вых')}</td>`
       }
       if (d > c.today) return `<td class="c now" data-tip="${esc(t('{who}, {date}: день ещё не наступил', { who: h.short, date: ddmm(d) }))}"></td>`
