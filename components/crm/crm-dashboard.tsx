@@ -297,7 +297,6 @@ const LEAD_ROW_HINTS: Record<string, string> = {
   'Новая заявка (WhatsApp)': 'Уникальные лиды, а не события: повторный заход одного лида не удваивает цифру. Заявка — только вход из начала воронки: новая карточка, «Новое обращение», «Новый лид». Не считаются возврат из «Базы» и других статусов, новая карточка от звонка хантера по старой карточке из «Базы» и лиды, которых после заявки увели в «Перенести в зачисление».',
   'Новая заявка (Instagram)': 'Уникальные лиды, а не события: повторный заход одного лида не удваивает цифру. Заявка — только вход из начала воронки: новая карточка, «Новое обращение», «Новый лид». Не считаются возврат из «Базы» и других статусов, новая карточка от звонка хантера по старой карточке из «Базы» и лиды, которых после заявки увели в «Перенести в зачисление».',
   'Собеседование назначено': 'Уникальные лиды, а не события: повторный заход одного лида не удваивает цифру.',
-  'Предоплата 20 тыс получена': 'Бронь места с 3-й четверти: 3 тыс + 17 тыс. Сделки воронки «Продажи», вошедшие в стадию «3чтв 20К++++» (до 21.12.2026 — «3 чтв 20К»). Сделка считается один раз за месяц, в день первого входа. Сделки, оплатившие 20 тыс в стадии «3 чтв» 8–11 декабря, попали сюда 21.12, в день переноса.',
 }
 
 function MilestoneLabel({ name }: { name: string }) {
@@ -305,6 +304,44 @@ function MilestoneLabel({ name }: { name: string }) {
   if (!hint) return <>{t(name)}</>
   return (
     <span title={t(hint)} style={{ borderBottom: '1px dotted var(--text2)', cursor: 'help' }}>{t(name)}</span>
+  )
+}
+
+// ─── Предоплаты и оплаты ──────────────────────────────────────────────────────
+
+// Предоплаты 3 тыс, 20 тыс и полные оплаты в одной таблице (замечания 128–129, 23.12.2026). 3 тыс и полные оплаты —
+// строки общей ★-таблицы, не пересчёт. Предоплаты 20 тыс в снимках до декабря 2026 нет — тогда и стадии не было, нули
+const PAY_ROWS: { label: string; hint: string; pick: (d: DashData) => Milestone | undefined }[] = [
+  {
+    label: 'Предоплата 3 тыс получена',
+    hint: 'То же, что строка «Предоплата получена» в общей таблице выше: стадия «Предоплата получена» воронки «Собеседование», сделка один раз за месяц.',
+    pick: d => d.marketing.overall.milestones.find(m => m.name === 'Предоплата получена'),
+  },
+  {
+    label: 'Предоплата 20 тыс получена',
+    hint: 'Бронь места с 3-й четверти: 3 тыс + 17 тыс. Сделки воронки «Продажи», вошедшие в стадию «3чтв 20К++++» (до 21.12.2026 — «3 чтв 20К»). Сделка считается один раз за месяц, в день первого входа. Сделки, оплатившие 20 тыс в стадии «3 чтв» 8–11 декабря, попали сюда 21.12, в день переноса.',
+    pick: d => d.prepay20,
+  },
+  {
+    label: 'Полная оплата есть',
+    hint: 'То же, что строка «Полная оплата есть» в общей таблице выше: стадия воронки «Продажи», сделка один раз за месяц.',
+    pick: d => d.marketing.overall.milestones.find(m => m.name === 'Полная оплата есть'),
+  },
+]
+
+function PaymentsCard({ data }: { data: DashData }) {
+  const zero = (n: number) => Array.from({ length: n }, () => 0)
+  return (
+    <Card data={data} header={<span style={{ color: 'var(--text)' }}>{t('Предоплаты и полные оплаты')}</span>}>
+      {PAY_ROWS.map(r => {
+        const m = r.pick(data)
+        return (
+          <DataRow key={r.label}
+            name={<span title={t(r.hint)} style={{ borderBottom: '1px dotted var(--text2)', cursor: 'help' }}>{t(r.label)}</span>}
+            dayValues={m?.dayValues ?? zero(data.days.length)} weekValues={m?.weekValues ?? zero(data.weeks.length)} total={m?.total ?? 0} />
+        )
+      })}
+    </Card>
   )
 }
 
@@ -1317,12 +1354,8 @@ function MarketingView({ data, excluded, onToggleExcluded, onSave, onSaveRate, o
           {/* Overall card */}
           <SourceCard src={data.marketing.overall} data={data} editable={false} onSave={onSave} overall />
 
-          {/* Предоплаты 20 тыс — отдельно от общей воронки (Марлен 23.12.2026); в снимках до декабря 2026 их нет */}
-          {data.prepay20 && (
-            <Card data={data} header={<span style={{ color: 'var(--text)' }}>{t('Предоплаты 20 тыс')}</span>}>
-              <DataRow name={<MilestoneLabel name={data.prepay20.name} />} dayValues={data.prepay20.dayValues} weekValues={data.prepay20.weekValues} total={data.prepay20.total} />
-            </Card>
-          )}
+          {/* Предоплаты 3 тыс, 20 тыс и полные оплаты рядом — по дням, неделям и месяцу */}
+          <PaymentsCard data={data} />
 
           {/* Merged group cards */}
           {groups.map(group => (
