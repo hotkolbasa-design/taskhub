@@ -39,6 +39,7 @@ type DashData = {
     groups: GroupSourceData[]
     unlinked?: { source: string; spent: number }[]
   }
+  prepay20?: Milestone
   rateMap: Record<string, number>
   plan: MonthPlan
   hunters: HunterStat[]
@@ -296,6 +297,7 @@ const LEAD_ROW_HINTS: Record<string, string> = {
   'Новая заявка (WhatsApp)': 'Уникальные лиды, а не события: повторный заход одного лида не удваивает цифру. Заявка — только вход из начала воронки: новая карточка, «Новое обращение», «Новый лид». Не считаются возврат из «Базы» и других статусов, новая карточка от звонка хантера по старой карточке из «Базы» и лиды, которых после заявки увели в «Перенести в зачисление».',
   'Новая заявка (Instagram)': 'Уникальные лиды, а не события: повторный заход одного лида не удваивает цифру. Заявка — только вход из начала воронки: новая карточка, «Новое обращение», «Новый лид». Не считаются возврат из «Базы» и других статусов, новая карточка от звонка хантера по старой карточке из «Базы» и лиды, которых после заявки увели в «Перенести в зачисление».',
   'Собеседование назначено': 'Уникальные лиды, а не события: повторный заход одного лида не удваивает цифру.',
+  'Предоплата 20 тыс получена': 'Бронь места с 3-й четверти: 3 тыс + 17 тыс. Сделки воронки «Продажи», вошедшие в стадию «3чтв 20К++++» (до 21.12.2026 — «3 чтв 20К»). Сделка считается один раз за месяц, в день первого входа. Сделки, оплатившие 20 тыс в стадии «3 чтв» 8–11 декабря, попали сюда 21.12, в день переноса.',
 }
 
 function MilestoneLabel({ name }: { name: string }) {
@@ -1314,6 +1316,13 @@ function MarketingView({ data, excluded, onToggleExcluded, onSave, onSaveRate, o
 
           {/* Overall card */}
           <SourceCard src={data.marketing.overall} data={data} editable={false} onSave={onSave} overall />
+
+          {/* Предоплаты 20 тыс — отдельно от общей воронки (Марлен 23.12.2026); в снимках до декабря 2026 их нет */}
+          {data.prepay20 && (
+            <Card data={data} header={<span style={{ color: 'var(--text)' }}>{t('Предоплаты 20 тыс')}</span>}>
+              <DataRow name={<MilestoneLabel name={data.prepay20.name} />} dayValues={data.prepay20.dayValues} weekValues={data.prepay20.weekValues} total={data.prepay20.total} />
+            </Card>
+          )}
 
           {/* Merged group cards */}
           {groups.map(group => (

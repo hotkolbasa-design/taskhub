@@ -14,6 +14,11 @@ export const crm: Record<string, string> = {
   'Предоплата получена': 'Deposit received',
   'Одобрен педсоветом': 'Approved by admissions board',
   'Полная оплата есть': 'Paid in full',
+  'Предоплата 20 тыс получена': '20K deposit received',
+  '3чтв 20К++++': '20K deposit (term 3)',
+  'Предоплаты 20 тыс': '20K deposits',
+  'Бронь места с 3-й четверти: 3 тыс + 17 тыс. Сделки воронки «Продажи», вошедшие в стадию «3чтв 20К++++» (до 21.12.2026 — «3 чтв 20К»). Сделка считается один раз за месяц, в день первого входа. Сделки, оплатившие 20 тыс в стадии «3 чтв» 8–11 декабря, попали сюда 21.12, в день переноса.':
+    'A seat booked from term 3: 3K + 17K. Deals in the Sales pipeline that entered the 20K deposit stage. Each deal counts once a month, on the day it first entered the stage.',
   'Форма заполнена': 'Form submitted',
   'Не пришёл': 'No-show',
   'Отказ': 'Lost',

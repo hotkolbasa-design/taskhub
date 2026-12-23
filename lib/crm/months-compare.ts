@@ -6,6 +6,7 @@ import type { DashData, MilestoneStat, SpendMetrics, ValuesSet } from './types'
 /** Счётчики месяца по дням — из тех же данных, что показывает «Маркетинг РНП». */
 export type MonthSeries = {
   leads: number[]; booked: number[]; held: number[]; prepay: number[]; full: number[]
+  prepay20: number[]   // только у общего итога; до декабря 2026 этой стадии не было — нули
   revenue: number[]; kzt: number[]
 }
 
@@ -22,14 +23,15 @@ const FIRST = '2026-07'
 const MAX_MONTHS = 12
 
 type Block = { milestones?: MilestoneStat[]; revenue?: ValuesSet; spend?: Partial<SpendMetrics> }
-type Snap = Pick<DashData, 'daysIso' | 'marketing'>
+type Snap = Pick<DashData, 'daysIso' | 'marketing' | 'prepay20'>
 
-function series(b: Block | undefined, days: number): MonthSeries {
+function series(b: Block | undefined, days: number, prepay20?: MilestoneStat): MonthSeries {
   const ms = b?.milestones ?? []
   const day = (v?: { dayValues?: number[] }) => Array.from({ length: days }, (_, i) => Number(v?.dayValues?.[i]) || 0)
   // Этапы — по месту в списке, как строки «Маркетинга РНП»: заявка, назначено, проведено, предоплата, оплата
   return {
     leads: day(ms[0]), booked: day(ms[1]), held: day(ms[2]), prepay: day(ms[3]), full: day(ms[4]),
+    prepay20: day(prepay20),
     revenue: day(b?.revenue), kzt: day(b?.spend?.budgetKzt),
   }
 }
@@ -66,7 +68,7 @@ export async function getMonthsCompare(): Promise<MonthsCompare> {
   let months = keys.map((key, i) => {
     const d = raw[i] ? dropRetiredMilestones(raw[i] as unknown as Record<string, unknown>) as unknown as Snap : null
     const days = d?.daysIso?.length ?? 0
-    return { key, d, days, overall: series(d?.marketing?.overall, days) }
+    return { key, d, days, overall: series(d?.marketing?.overall, days, d?.prepay20) }
   })
   // Месяцы до начала данных (демо, новый лист) не показываем
   while (months.length > 1 && !sum(months[0].overall.leads)) months = months.slice(1)

@@ -1,6 +1,7 @@
 import { unstable_cache } from 'next/cache'
 import { readSheetRows } from './read-sheet'
 import { loadPipelineDefinitions, buildPipelineStats } from './pipelines'
+import { buildPrepay20Stats } from './prepay20'
 import { buildMarketingStats, buildHunterStats, buildDropAfterRequestMap, requestLeadIds, requestStageFilter } from './marketing'
 import { loadRequestVerdicts } from './request-check'
 import { findDeletedLeads } from './deleted-leads'
@@ -61,7 +62,7 @@ export async function computeDashboardData(monthKey: string): Promise<DashData> 
   // Fetch all data in parallel (including auto exchange rate)
   // Прошлые месяцы живут снапшотами: 3-го числа их фиксирует /api/cron/freeze,
   // 4-го скрипт Битрикса уносит строки в архив. Здесь — только рабочие листы
-  const [pipelineDefs, allLeadsRows, dealsRows, spendSheet, rateMap, groups, autoRate, monthPlans, hunterList, adAutofill] = await Promise.all([
+  const [pipelineDefs, allLeadsRows, rawDealsRows, spendSheet, rateMap, groups, autoRate, monthPlans, hunterList, adAutofill] = await Promise.all([
     loadPipelineDefinitions(),
     readSheetRows('Лиды'),
     readSheetRows('Сделки'),
@@ -94,6 +95,15 @@ export async function computeDashboardData(monthKey: string): Promise<DashData> 
   const leadsRows = deletedLeads.size ? allLeadsRows.filter(r => !deletedLeads.has(r.id)) : allLeadsRows
   const dropped = buildDropAfterRequestMap(leadsRows)
 
+  // Новую стадию скрипт Битрикса пишет без воронки, пока её нет в листе «Воронки» (21.12.2026 — 48 строк
+  // «Продаж»), и «Воронки CRM» их теряли. Воронку берём из листа, если стадия живёт ровно в одной
+  const stagePipeline = new Map<string, string | null>()
+  for (const dp of pipelineDefs.dealPipelines) for (const st of dp.stages) {
+    const was = stagePipeline.get(st)
+    stagePipeline.set(st, was === undefined || was === dp.name ? dp.name : null)
+  }
+  const dealsRows = rawDealsRows.map(r => r.pipeline ? r : { ...r, pipeline: stagePipeline.get(r.stage) ?? '' })
+
   const pipelines = [
     buildPipelineStats('Лиды', pipelineDefs.leadStages, leadsRows, days, weeks, () => true, requestStageFilter(dropped, verdicts)),
     ...pipelineDefs.dealPipelines.map(dp =>
@@ -103,6 +113,7 @@ export async function computeDashboardData(monthKey: string): Promise<DashData> 
 
   const marketing = buildMarketingStats(leadsRows, dealsRows, days, weeks, spendMap, rateMap, groups, verdicts)
   const hunters = buildHunterStats(leadsRows, dealsRows, days, weeks, hunterList, dropped, verdicts)
+  const prepay20 = buildPrepay20Stats(dealsRows, days, weeks)
 
   return {
     monthKey,
@@ -112,6 +123,7 @@ export async function computeDashboardData(monthKey: string): Promise<DashData> 
     weekDays: weeks,
     pipelines,
     marketing,
+    prepay20,
     hunters,
     rateMap,
     plan,

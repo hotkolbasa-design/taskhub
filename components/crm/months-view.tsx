@@ -9,7 +9,7 @@ import { LOCALE, t } from '@/lib/i18n'
 import './months-view.css'
 
 type Mode = 'same' | 'full'
-type Counter = 'leads' | 'booked' | 'held' | 'prepay' | 'full' | 'revenue' | 'kzt'
+type Counter = 'leads' | 'booked' | 'held' | 'prepay' | 'full' | 'prepay20' | 'revenue' | 'kzt'
 type Key = Counter | 'cv1' | 'cv2' | 'cv3' | 'cvAll' | 'cpl' | 'cHeld' | 'cPrepay' | 'romi'
 type Better = 'up' | 'down' | null
 type Vals = Record<Counter, number>
@@ -19,7 +19,7 @@ type Fmt = (n: number) => string
 const NB = ' '   // узкий неразрывный пробел: перед ₸ и %, у стрелок
 // Между разрядами — обычный неразрывный пробел, как на других страницах: узкий в этом шрифте почти не виден
 const GAP = ' '
-const COUNTERS = new Set<Key>(['leads', 'booked', 'held', 'prepay', 'full', 'revenue', 'kzt'])
+const COUNTERS = new Set<Key>(['leads', 'booked', 'held', 'prepay', 'full', 'prepay20', 'revenue', 'kzt'])
 
 const grp: Fmt = n => LOCALE === 'en'
   ? Math.round(n).toLocaleString('en-US')
@@ -50,6 +50,7 @@ const ROWS: Row[] = [
   { key: 'held', label: 'Собеседования проведены', fmt: grp, better: 'up' },
   { key: 'prepay', label: 'Предоплаты получены', fmt: grp, better: 'up' },
   { key: 'full', label: 'Полные оплаты', fmt: grp, better: 'up' },
+  { key: 'prepay20', label: 'Предоплаты 20 тыс', fmt: grp, better: 'up' },
   { sec: 'Конверсия между этапами' },
   { key: 'cv1', label: 'Заявка → собеседование назначено', fmt: pct, better: 'up' },
   { key: 'cv2', label: 'Назначено → проведено (доходимость)', fmt: pct, better: 'up' },
@@ -93,7 +94,7 @@ function vals(s: MonthSeries, upto?: number): Vals {
   const f = (a: number[]) => (upto ? a.slice(0, upto) : a).reduce((x, y) => x + y, 0)
   return {
     leads: f(s.leads), booked: f(s.booked), held: f(s.held), prepay: f(s.prepay), full: f(s.full),
-    revenue: f(s.revenue), kzt: f(s.kzt),
+    prepay20: f(s.prepay20 ?? []), revenue: f(s.revenue), kzt: f(s.kzt),
   }
 }
 

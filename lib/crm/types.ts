@@ -342,6 +342,7 @@ export type DashData = {
     groups: GroupSourceData[]
     unlinked?: { source: string; spent: number }[]   // расход месяца мимо карточек источников и групп, $
   }
+  prepay20?: MilestoneStat   // предоплата 20 тыс (бронь с 3-й четверти); в снимках до декабря 2026 её нет
   rateMap: Record<string, number>
   plan: MonthPlan
   hunters: HunterStat[]

@@ -54,6 +54,14 @@ function firstEntries(rows: SheetRow[], monthDays: Set<string>): SheetRow[] {
   return [...first.values(), ...withoutId]
 }
 
+/** Счётчик по своему отбору строк: карточка один раз за месяц, в день первого входа. */
+export function buildRowStat(name: string, rows: SheetRow[], days: string[], weeks: string[][]): MilestoneStat {
+  const matching = firstEntries(rows, new Set(days))
+  const dayValues = days.map(d => countOnDay(matching, d))
+  const weekValues = weeks.map(w => sumForWeek(matching, w))
+  return { name, dayValues, weekValues, total: dayValues.reduce((a, b) => a + b, 0) }
+}
+
 /**
  * keep — отбор после первого входа. Им «Лиды» считают «Новую заявку» по правилу «Маркетинга»
  * (requestStageFilter): без него сюда попадали возвраты из «Базы» и ушедшие в «Перенести

@@ -164,6 +164,12 @@ function generate(): Map<string, Grid> {
       const sovet = at(nextWorkday(pre - (pre % DAY), int(1, 4)), 11, 17)
       if (sovet > now) continue
       deals.push(dealRow(sovet, deal, title, 'Одобрен педсоветом', 'Продажи', 'Предоплата получена', amount, expert, source, tags))
+      // часть семей бронирует место с 3-й четверти предоплатой 20 тыс — карточка «Предоплаты 20 тыс»
+      if (deal % 6 === 0) {
+        const book = sovet + 3 * 60 * MIN
+        if (book <= now) deals.push(dealRow(book, deal, title, '3чтв 20К++++', 'Продажи', 'Одобрен педсоветом', 20000, expert, source, tags))
+        continue
+      }
       if (rnd() > 0.85) continue
       const paid = at(nextWorkday(sovet - (sovet % DAY), int(2, 7)), 10, 19)
       if (paid > now) continue
@@ -531,7 +537,7 @@ function generate(): Map<string, Grid> {
       ['Собеседование (воронка)', '2'], ['Собеседование назначено', 'C2:NEW'], ['Собеседование проведено', 'C2:PREPARATION'],
       ['Предоплата получена', 'C2:EXECUTING'], ['Не пришёл', 'C2:LOSE'],
       ['Продажи (воронка)', '0'], ['Форма заполнена', 'NEW'], ['Предоплата получена', 'PREPARATION'], ['Одобрен педсоветом', 'EXECUTING'],
-      ['Полная оплата есть', 'WON'], ['Отказ', 'LOSE']]],
+      ['3чтв 20К++++', 'UC_0HBV26'], ['Полная оплата есть', 'WON'], ['Отказ', 'LOSE']]],
     ['МаркетингРасходы', marketing],
     ['Snapshots', [['Месяц', 'Когда', 'Кто', 'Данные']]],
     ['Звонки', [['Тип', 'Статус', 'Дата', '', 'Номер', 'Сотрудник', 'Секунд', '', '', '', '', 'Исход'], ...calls]],
