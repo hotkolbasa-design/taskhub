@@ -343,6 +343,8 @@ export type DashData = {
     unlinked?: { source: string; spent: number }[]   // расход месяца мимо карточек источников и групп, $
   }
   prepay20?: MilestoneStat   // предоплата 20 тыс (бронь с 3-й четверти); в снимках до декабря 2026 её нет
+  prepay20Paid?: MilestoneStat     // из броней 20 тыс уже есть полная оплата — по дню брони; с 25.12.2026
+  prepay20Waiting?: MilestoneStat  // из броней 20 тыс полной оплаты ещё нет — по дню брони; с 25.12.2026
   rateMap: Record<string, number>
   plan: MonthPlan
   hunters: HunterStat[]

@@ -40,6 +40,8 @@ type DashData = {
     unlinked?: { source: string; spent: number }[]
   }
   prepay20?: Milestone
+  prepay20Paid?: Milestone
+  prepay20Waiting?: Milestone
   rateMap: Record<string, number>
   plan: MonthPlan
   hunters: HunterStat[]
@@ -68,6 +70,10 @@ const CRM_STYLES = `
 .crm-cv-label::before{content:"↳  "}
 .crm-chip{display:inline-block;font-size:10px;padding:2px 7px;border-radius:999px;background:rgba(255,255,255,0.06);color:var(--text2)}
 .crm-zero{color:var(--text2);font-weight:400}
+.crm-sub-row{font-size:12px;padding-top:6px;padding-bottom:6px}
+.crm-sub-row.crm-value,.crm-col-total.crm-sub-row{font-weight:500}
+.crm-col-label.crm-sub-row{padding-left:22px;font-weight:400}
+.crm-col-label.crm-sub-row::before{content:"↳ "}
 .crm-value{color:var(--text);font-weight:600}
 .crm-spend-head{padding:10px 6px 6px;font-size:11px;font-weight:600;color:var(--accent);text-transform:uppercase;letter-spacing:0.03em;border-top:2px solid var(--border);text-align:left;vertical-align:middle}
 .crm-spend-filler{border-top:2px solid var(--border);border-bottom:none;text-align:left;padding:8px 10px 4px;vertical-align:middle}
@@ -285,8 +291,8 @@ function DataRow({ name, dayValues, weekValues, total, extra }: {
   return (
     <tr>
       <td className={`crm-cell crm-col-label crm-lbl ${extra || ''}`}>{name}</td>
-      {dayValues.map((v, i) => <td key={i} className={cls(v, `crm-col-day ${extra}`)}>{v}</td>)}
-      {weekValues.map((v, i) => <td key={i} className={cls(v, `crm-col-week ${extra}`)}>{v}</td>)}
+      {dayValues.map((v, i) => <td key={i} className={cls(v, `crm-col-day ${extra || ''}`)}>{v}</td>)}
+      {weekValues.map((v, i) => <td key={i} className={cls(v, `crm-col-week ${extra || ''}`)}>{v}</td>)}
       <td className={`crm-cell crm-col-total ${total === 0 ? 'crm-zero' : ''} ${extra || ''}`}>{total}</td>
     </tr>
   )
@@ -311,7 +317,8 @@ function MilestoneLabel({ name }: { name: string }) {
 
 // Предоплаты 3 тыс, 20 тыс и полные оплаты в одной таблице (замечания 128–129, 23.12.2026). 3 тыс и полные оплаты —
 // строки общей ★-таблицы, не пересчёт. Предоплаты 20 тыс в снимках до декабря 2026 нет — тогда и стадии не было, нули
-const PAY_ROWS: { label: string; hint: string; pick: (d: DashData) => Milestone | undefined }[] = [
+// Под бронью 20 тыс — что с ней стало (замечание 130, 25.12.2026): обе строки по дню брони, в сумме дают её строку
+const PAY_ROWS: { label: string; hint: string; pick: (d: DashData) => Milestone | undefined; sub?: boolean }[] = [
   {
     label: 'Предоплата 3 тыс получена',
     hint: 'То же, что строка «Предоплата получена» в общей таблице выше: стадия «Предоплата получена» воронки «Собеседование», сделка один раз за месяц.',
@@ -321,6 +328,18 @@ const PAY_ROWS: { label: string; hint: string; pick: (d: DashData) => Milestone 
     label: 'Предоплата 20 тыс получена',
     hint: 'Бронь места с 3-й четверти: 3 тыс + 17 тыс. Сделки воронки «Продажи», вошедшие в стадию брони 20 тыс: сейчас «3 чт +20+++++++++», до 25.12.2026 — «3чтв 20К++++», до 21.12 — «3 чтв 20К». Сделка считается один раз за месяц, в день первого входа: перенос из старой стадии брони в новую второй раз не считается. Сделки, оплатившие 20 тыс в стадии «3 чтв» 8–11 декабря, попали сюда 21.12, в день переноса.',
     pick: d => d.prepay20,
+  },
+  {
+    label: 'из них полная оплата есть',
+    hint: 'Брони 20 тыс из строки выше, которые уже дошли до «Полная оплата есть» (в любой день после брони). Стоят в день брони, поэтому вместе со строкой «ждём» дают строку 20 тыс. В строке «Полная оплата есть» эти же сделки стоят в день оплаты.',
+    pick: d => d.prepay20Paid,
+    sub: true,
+  },
+  {
+    label: 'из них ждём полную оплату',
+    hint: 'Брони 20 тыс из строки выше, у которых полной оплаты ещё нет. Стоят в день брони.',
+    pick: d => d.prepay20Waiting,
+    sub: true,
   },
   {
     label: 'Полная оплата есть',
@@ -336,7 +355,7 @@ function PaymentsCard({ data }: { data: DashData }) {
       {PAY_ROWS.map(r => {
         const m = r.pick(data)
         return (
-          <DataRow key={r.label}
+          <DataRow key={r.label} extra={r.sub ? 'crm-sub-row' : undefined}
             name={<span title={t(r.hint)} style={{ borderBottom: '1px dotted var(--text2)', cursor: 'help' }}>{t(r.label)}</span>}
             dayValues={m?.dayValues ?? zero(data.days.length)} weekValues={m?.weekValues ?? zero(data.weeks.length)} total={m?.total ?? 0} />
         )

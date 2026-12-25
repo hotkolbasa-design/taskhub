@@ -113,7 +113,7 @@ export async function computeDashboardData(monthKey: string): Promise<DashData> 
 
   const marketing = buildMarketingStats(leadsRows, dealsRows, days, weeks, spendMap, rateMap, groups, verdicts)
   const hunters = buildHunterStats(leadsRows, dealsRows, days, weeks, hunterList, dropped, verdicts)
-  const prepay20 = buildPrepay20Stats(dealsRows, days, weeks)
+  const { prepay20, prepay20Paid, prepay20Waiting } = buildPrepay20Stats(dealsRows, days, weeks)
 
   return {
     monthKey,
@@ -124,6 +124,8 @@ export async function computeDashboardData(monthKey: string): Promise<DashData> 
     pipelines,
     marketing,
     prepay20,
+    prepay20Paid,
+    prepay20Waiting,
     hunters,
     rateMap,
     plan,

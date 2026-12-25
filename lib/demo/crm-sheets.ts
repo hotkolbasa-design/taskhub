@@ -167,7 +167,12 @@ function generate(): Map<string, Grid> {
       // часть семей бронирует место с 3-й четверти предоплатой 20 тыс — карточка «Предоплаты 20 тыс»
       if (deal % 6 === 0) {
         const book = sovet + 3 * 60 * MIN
-        if (book <= now) deals.push(dealRow(book, deal, title, '3чтв 20К++++', 'Продажи', 'Одобрен педсоветом', 20000, expert, source, tags))
+        if (book > now) continue
+        deals.push(dealRow(book, deal, title, '3чтв 20К++++', 'Продажи', 'Одобрен педсоветом', 20000, expert, source, tags))
+        // часть броней потом доплачивают полностью — строка «из них полная оплата есть»
+        if (rnd() > 0.4) continue
+        const full = at(nextWorkday(book - (book % DAY), int(1, 5)), 10, 19)
+        if (full <= now) deals.push(dealRow(full, deal, title, 'Полная оплата есть', 'Продажи', '3чтв 20К++++', amount, expert, source, tags))
         continue
       }
       if (rnd() > 0.85) continue

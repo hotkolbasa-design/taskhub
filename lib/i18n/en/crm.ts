@@ -17,6 +17,12 @@ export const crm: Record<string, string> = {
   'Предоплата 20 тыс получена': '20K deposit received',
   '3чтв 20К++++': '20K deposit (term 3)',
   'Предоплаты 20 тыс': '20K deposits',
+  'из них полная оплата есть': 'of them, paid in full',
+  'из них ждём полную оплату': 'of them, awaiting full payment',
+  'Брони 20 тыс из строки выше, которые уже дошли до «Полная оплата есть» (в любой день после брони). Стоят в день брони, поэтому вместе со строкой «ждём» дают строку 20 тыс. В строке «Полная оплата есть» эти же сделки стоят в день оплаты.':
+    '20K deposits from the row above that have since been paid in full. Counted on the deposit day, so together with "awaiting" they add up to the 20K row.',
+  'Брони 20 тыс из строки выше, у которых полной оплаты ещё нет. Стоят в день брони.':
+    '20K deposits from the row above with no full payment yet. Counted on the deposit day.',
   'Предоплаты и полные оплаты': 'Deposits and full payments',
   'Предоплата 3 тыс получена': '3K deposit received',
   'То же, что строка «Предоплата получена» в общей таблице выше: стадия «Предоплата получена» воронки «Собеседование», сделка один раз за месяц.':
