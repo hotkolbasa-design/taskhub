@@ -23,7 +23,7 @@ export const crm: Record<string, string> = {
     'Same as the “Deposit received” row in the overall table above: the Interviews pipeline stage, each deal once a month.',
   'То же, что строка «Полная оплата есть» в общей таблице выше: стадия воронки «Продажи», сделка один раз за месяц.':
     'Same as the “Paid in full” row in the overall table above: the Sales pipeline stage, each deal once a month.',
-  'Бронь места с 3-й четверти: 3 тыс + 17 тыс. Сделки воронки «Продажи», вошедшие в стадию «3чтв 20К++++» (до 21.12.2026 — «3 чтв 20К»). Сделка считается один раз за месяц, в день первого входа. Сделки, оплатившие 20 тыс в стадии «3 чтв» 8–11 декабря, попали сюда 21.12, в день переноса.':
+  'Бронь места с 3-й четверти: 3 тыс + 17 тыс. Сделки воронки «Продажи», вошедшие в стадию брони 20 тыс: сейчас «3 чт +20+++++++++», до 25.12.2026 — «3чтв 20К++++», до 21.12 — «3 чтв 20К». Сделка считается один раз за месяц, в день первого входа: перенос из старой стадии брони в новую второй раз не считается. Сделки, оплатившие 20 тыс в стадии «3 чтв» 8–11 декабря, попали сюда 21.12, в день переноса.':
     'A seat booked from term 3: 3K + 17K. Deals in the Sales pipeline that entered the 20K deposit stage. Each deal counts once a month, on the day it first entered the stage.',
   'Форма заполнена': 'Form submitted',
   'Не пришёл': 'No-show',
